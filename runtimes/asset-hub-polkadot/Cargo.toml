@@ -11,6 +11,7 @@ asset-hub-polkadot-runtime = { workspace = true }
 staging-xcm = { workspace = true }
 
 polkadot-runtime-constants = { workspace = true }
+system-parachains-constants = { workspace = true }
 
 parachains-common = { workspace = true }
 

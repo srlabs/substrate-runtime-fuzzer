@@ -120,6 +120,14 @@ fn generate_genesis(accounts: &[AccountId]) -> Storage {
     .build_storage()
     .unwrap();
     BasicExternalities::execute_with_storage(&mut storage, || {
+        // Elections moved to Asset Hub, so the relay genesis no longer plans era 0.
+        // Seed it like the pre-migration genesis election did, as on the live chain.
+        pallet_staking::CurrentEra::<Runtime>::put(0);
+        pallet_staking::ActiveEra::<Runtime>::put(pallet_staking::ActiveEraInfo {
+            index: 0,
+            start: None,
+        });
+        pallet_staking::ErasStartSessionIndex::<Runtime>::insert(0, 0);
         kusama::AssetRate::create(
             RuntimeOrigin::root(),
             Box::new(VersionedLocatableAsset::V5 {
