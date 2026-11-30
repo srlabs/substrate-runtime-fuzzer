@@ -10,6 +10,7 @@ members = [
     "rococo",
     "kitchensink",
     "solochain",
+    "asset-hub-westend",
 ]
 
 [workspace.dependencies]
@@ -18,6 +19,7 @@ ziggy = {version = "1.5.2", default-features = false}
 rococo-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 solochain-template-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 kitchensink-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+asset-hub-westend-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 
 codec = { version = "3.7.5", features = ["derive", "max-encoded-len"], default-features = false, package = "parity-scale-codec" }
 scale-info = { default-features = false, version = "2.11.6", features = ["std"] }
@@ -70,3 +72,25 @@ pallet-assets = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = 
 pallet-bounties = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-asset-conversion = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-vesting = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-nfts = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-multi-asset-bounties = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-asset-rate = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-salary = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-core-fellowship = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-alliance = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+ethereum-standards = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-revive-uapi = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false, features = ["precompiles-sol-interfaces"] }
+pallet-vesting-precompiles = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-ranked-collective = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-preimage = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-tips = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-nis = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-democracy = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-identity = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-uniques = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+
+# asset-hub-westend
+parachains-common = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+cumulus-primitives-core = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+cumulus-pallet-parachain-system = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+cumulus-test-relay-sproof-builder = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }

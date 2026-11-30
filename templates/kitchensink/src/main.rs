@@ -333,6 +333,12 @@ fn call_filter(call: &RuntimeCall) -> bool {
             &call,
             RuntimeCall::Vesting(pallet_vesting::Call::vested_transfer { .. })
     )
+    // Kitchensink sets `FriendGroupsConsideration = ()`, so no hold is taken, which
+    // always trips pallet-recovery's try_state invariant 5c (false positive).
+    || matches!(
+            &call,
+            RuntimeCall::Recovery(pallet_recovery::Call::set_friend_groups { .. })
+    )
 }
 
 fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
