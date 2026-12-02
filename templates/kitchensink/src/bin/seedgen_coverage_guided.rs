@@ -86,7 +86,7 @@ fn weight_bound() -> Weight {
 }
 
 /// Council and Technical Committee both start with members accounts 0, 1, 2
-/// (from the Elections / TechnicalCommittee genesis). A motion proposed by 0
+/// (from the Elections / `TechnicalCommittee` genesis). A motion proposed by 0
 /// with `threshold` and approved by members 0..threshold is closed
 /// immediately, dispatching `call` with a `Members(threshold, 3)` origin.
 #[derive(Clone, Copy)]
@@ -1669,7 +1669,7 @@ fn revive_precompiles() -> Vec<u8> {
 /// Committee (3/3) fast-track it with a 2-block voting period and 1-block
 /// delay, vote aye, and advance until the Scheduler enacts it. Uses TC
 /// proposal index 0 and Democracy referendum index 0.
-fn enact_as_root(d: &mut Vec<u8>, council_index: u32, call: RuntimeCall) {
+fn enact_as_root(d: &mut Vec<u8>, council_index: u32, call: &RuntimeCall) {
     use pallet_democracy::{AccountVote, Call as D, Conviction, Vote};
     let encoded = call.encode();
     let hash = BlakeTwo256::hash(&encoded);

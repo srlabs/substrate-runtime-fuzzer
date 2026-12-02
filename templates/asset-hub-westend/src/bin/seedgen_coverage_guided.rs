@@ -260,11 +260,11 @@ fn assets_lifecycle() -> Vec<u8> {
 
 // ─── Asset conversion (native <-> asset 2) ───────────────────────────────────
 
-fn native() -> Box<Location> {
+fn native() -> Box<staging_xcm::v5::Location> {
     Box::new(Location::parent())
 }
 
-fn trust_backed(id: u128) -> Box<Location> {
+fn trust_backed(id: u128) -> Box<staging_xcm::v5::Location> {
     Box::new(Location::new(0, [PalletInstance(50), GeneralIndex(id)]))
 }
 
