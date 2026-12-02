@@ -1022,13 +1022,7 @@ fn vesting_flow() -> Vec<u8> {
         ));
     }
     d.extend(ext(true, 1, v(Call::vest {})));
-    d.extend(ext(
-        true,
-        2,
-        v(Call::vest_other {
-            target: lookup(1),
-        }),
-    ));
+    d.extend(ext(true, 2, v(Call::vest_other { target: lookup(1) })));
     d.extend(ext(
         false,
         1,
@@ -1100,20 +1094,8 @@ fn staking_and_pools() -> Vec<u8> {
             payee: RewardDestination::Stash,
         }),
     ));
-    d.extend(ext(
-        true,
-        1,
-        s(S::unbond {
-            value: 50 * UNITS,
-        }),
-    ));
-    d.extend(ext(
-        false,
-        1,
-        s(S::rebond {
-            value: 10 * UNITS,
-        }),
-    ));
+    d.extend(ext(true, 1, s(S::unbond { value: 50 * UNITS })));
+    d.extend(ext(false, 1, s(S::rebond { value: 10 * UNITS })));
     d.extend(ext(false, 1, s(S::chill {})));
     // Nomination pool: account 2 creates, 3 joins, nominate validator 0.
     d.extend(ext(
@@ -1189,19 +1171,9 @@ fn staking_and_pools() -> Vec<u8> {
             num_slashing_spans: 0,
         }),
     ));
-    d.extend(ext(
-        false,
-        2,
-        p(P::claim_commission { pool_id: 1 }),
-    ));
+    d.extend(ext(false, 2, p(P::claim_commission { pool_id: 1 })));
     d.extend(ext(false, 2, p(P::chill { pool_id: 1 })));
-    d.extend(ext(
-        false,
-        4,
-        s(S::chill_other {
-            stash: account(0),
-        }),
-    ));
+    d.extend(ext(false, 4, s(S::chill_other { stash: account(0) })));
     d
 }
 
@@ -1290,9 +1262,7 @@ fn xcm_transfers() -> Vec<u8> {
         }),
     ));
     // Trap assets (no deposit), then claim them back.
-    let trap: Xcm<RuntimeCall> = Xcm(vec![WithdrawAsset(
-        (Location::parent(), 2 * UNITS).into(),
-    )]);
+    let trap: Xcm<RuntimeCall> = Xcm(vec![WithdrawAsset((Location::parent(), 2 * UNITS).into())]);
     d.extend(ext(
         false,
         2,
@@ -1751,7 +1721,11 @@ fn revive_pvm_erc20(blob: &[u8]) -> Vec<u8> {
         }),
     ));
     d.extend(ext(false, 1, call(addr2, mint(7))));
-    d.extend(ext(false, 2, RuntimeCall::Revive(Call::remove_code { code_hash })));
+    d.extend(ext(
+        false,
+        2,
+        RuntimeCall::Revive(Call::remove_code { code_hash }),
+    ));
     d
 }
 
@@ -1785,7 +1759,10 @@ fn nfts_pre_signed() -> Vec<u8> {
     let mint = PreSignedMint {
         collection: 0u32,
         item: 0u32,
-        attributes: vec![(b"a".to_vec(), b"1".to_vec()), (b"b".to_vec(), b"2".to_vec())],
+        attributes: vec![
+            (b"a".to_vec(), b"1".to_vec()),
+            (b"b".to_vec(), b"2".to_vec()),
+        ],
         metadata: b"pre-signed".to_vec(),
         only_account: Some(account(1)),
         deadline: 100_000u32,

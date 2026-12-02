@@ -141,7 +141,8 @@ fn recursively_find_call(call: RuntimeCall, matches_on: fn(&RuntimeCall) -> bool
         | pallet_revive::Call::eth_substrate_call { call, .. },
     )
     | RuntimeCall::Recovery(pallet_recovery::Call::control_inherited_account {
-        call, ..
+        call,
+        ..
     })
     | RuntimeCall::Whitelist(
         pallet_whitelist::Call::dispatch_whitelisted_call_with_preimage { call, .. },
@@ -352,7 +353,10 @@ fn trapped_native_delta() -> i128 {
     use asset_hub_westend_runtime::RuntimeEvent;
     use xcm::latest::{Assets, Fungibility, Location};
     let native = |assets: &xcm::VersionedAssets| -> i128 {
-        let assets: Assets = assets.clone().try_into().expect("trapped assets convert to latest");
+        let assets: Assets = assets
+            .clone()
+            .try_into()
+            .expect("trapped assets convert to latest");
         assets
             .inner()
             .iter()
@@ -412,7 +416,8 @@ fn check_invariants(block: u32, initial_active_issuance: Balance, trapped_native
     }
     let total_issuance = TotalIssuance::<Runtime>::get();
     // Trapped XCM assets are still part of total issuance (see `trapped_native_delta`).
-    let trapped_native = Balance::try_from(trapped_native).expect("more native claimed than trapped");
+    let trapped_native =
+        Balance::try_from(trapped_native).expect("more native claimed than trapped");
     let counted_issuance = counted_free + counted_reserved + trapped_native;
     // Balance can leave the chain via XCM, so we cannot require equality here.
     assert!(
