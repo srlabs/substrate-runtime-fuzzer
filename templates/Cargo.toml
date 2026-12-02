@@ -72,6 +72,11 @@ pallet-assets = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = 
 pallet-bounties = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-asset-conversion = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-vesting = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+xcm = { package = "staging-xcm", git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-xcm = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-staking-async = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-nomination-pools = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
+pallet-conviction-voting = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-nfts = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-multi-asset-bounties = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }
 pallet-asset-rate = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2611", default-features = false }

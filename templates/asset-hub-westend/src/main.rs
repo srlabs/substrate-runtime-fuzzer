@@ -12,7 +12,7 @@ use frame_support::{
     weights::constants::WEIGHT_REF_TIME_PER_SECOND,
 };
 use frame_system::Account;
-use pallet_balances::{Freezes, Holds, TotalIssuance};
+use pallet_balances::{Freezes, Holds, InactiveIssuance, TotalIssuance};
 use parachains_common::{AccountId, Balance};
 use sp_consensus_aura::{Slot, AURA_ENGINE_ID};
 use sp_runtime::{
@@ -182,13 +182,16 @@ fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
     let mut elapsed: Duration = Duration::ZERO;
 
     BasicExternalities::execute_with_storage(&mut genesis.clone(), || {
-        let initial_total_issuance = TotalIssuance::<Runtime>::get();
+        let initial_active_issuance = active_issuance();
+        // Native balance sitting in the XCM asset trap (see `trapped_native_delta`).
+        let mut trapped_native: i128 = 0;
 
         initialize_block(block, None);
 
         for (advance_block, origin, extrinsic) in extrinsics {
             if advance_block {
                 let prev_header = finalize_block(elapsed);
+                trapped_native += trapped_native_delta();
 
                 block += 1;
                 weight = Weight::zero();
@@ -237,8 +240,9 @@ fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
         }
 
         finalize_block(elapsed);
+        trapped_native += trapped_native_delta();
 
-        check_invariants(block, initial_total_issuance);
+        check_invariants(block, initial_active_issuance, trapped_native);
     });
 }
 
@@ -332,7 +336,47 @@ fn finalize_block(elapsed: Duration) -> Header {
     Executive::finalize_block()
 }
 
-fn check_invariants(block: u32, initial_total_issuance: Balance) {
+/// Total issuance minus inactive issuance. pallet-revive mints one existential deposit into every
+/// new contract and immediately deactivates it (`deposit_payment.rs`, `init_contract`), so total
+/// issuance legitimately grows on contract creation while active issuance does not.
+fn active_issuance() -> Balance {
+    TotalIssuance::<Runtime>::get().saturating_sub(InactiveIssuance::<Runtime>::get())
+}
+
+/// Net native amount trapped by XCM in the block just finalized (trapped minus claimed).
+/// `pallet_xcm::drop_assets` forgets the holding imbalance instead of burning it, so trapped funds
+/// stay in total issuance without belonging to any account until they are claimed back.
+/// `AssetTraps` only stores hashes, so the amounts are recovered from the block's events, which
+/// survive until the next `initialize_block`.
+fn trapped_native_delta() -> i128 {
+    use asset_hub_westend_runtime::RuntimeEvent;
+    use xcm::latest::{Assets, Fungibility, Location};
+    let native = |assets: &xcm::VersionedAssets| -> i128 {
+        let assets: Assets = assets.clone().try_into().expect("trapped assets convert to latest");
+        assets
+            .inner()
+            .iter()
+            .filter(|a| a.id.0 == Location::parent())
+            .map(|a| match a.fun {
+                Fungibility::Fungible(x) => i128::try_from(x).unwrap(),
+                Fungibility::NonFungible(_) => 0,
+            })
+            .sum()
+    };
+    frame_system::Pallet::<Runtime>::read_events_no_consensus()
+        .map(|r| match &r.event {
+            RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsTrapped { assets, .. }) => {
+                native(assets)
+            }
+            RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsClaimed { assets, .. }) => {
+                -native(assets)
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
+fn check_invariants(block: u32, initial_active_issuance: Balance, trapped_native: i128) {
     let mut counted_free: Balance = 0;
     let mut counted_reserved: Balance = 0;
     for (account, info) in Account::<Runtime>::iter() {
@@ -367,15 +411,18 @@ fn check_invariants(block: u32, initial_total_issuance: Balance) {
         );
     }
     let total_issuance = TotalIssuance::<Runtime>::get();
-    let counted_issuance = counted_free + counted_reserved;
+    // Trapped XCM assets are still part of total issuance (see `trapped_native_delta`).
+    let trapped_native = Balance::try_from(trapped_native).expect("more native claimed than trapped");
+    let counted_issuance = counted_free + counted_reserved + trapped_native;
     // Balance can leave the chain via XCM, so we cannot require equality here.
     assert!(
         total_issuance <= counted_issuance,
         "Total issuance ({total_issuance}) exceeds counted issuance ({counted_issuance})"
     );
+    let active_issuance = active_issuance();
     assert!(
-        total_issuance <= initial_total_issuance,
-        "Total issuance ({total_issuance}) grew from initial ({initial_total_issuance})"
+        active_issuance <= initial_active_issuance,
+        "Active issuance ({active_issuance}) grew from initial ({initial_active_issuance})"
     );
     // We run all developer-defined integrity tests
     AllPalletsWithSystem::integrity_test();
