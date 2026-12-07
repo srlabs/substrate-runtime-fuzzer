@@ -7,6 +7,14 @@ publish = false
 [dependencies]
 ziggy = { workspace = true }
 
+fuzzing-common = { workspace = true }
+
+# Not used directly: with the `fuzzing` feature, these switch off, at compile time,
+# every log line and every tracing span (one per host function call) in the whole
+# dependency tree.
+log = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
 kitchensink-runtime = { workspace = true }
 
 codec = { workspace = true }
@@ -57,7 +65,7 @@ pallet-vesting = { workspace = true }
 
 [features]
 default = ["std", "try-runtime", "fuzzing"]
-fuzzing = []
+fuzzing = ["dep:log", "dep:tracing"]
 std = [
     "kitchensink-runtime/std",
 	"codec/std",

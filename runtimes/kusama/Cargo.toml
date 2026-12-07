@@ -7,6 +7,14 @@ publish = false
 [dependencies]
 ziggy = { workspace = true }
 
+fuzzing-common = { workspace = true }
+
+# Not used directly: with the `fuzzing` feature, these switch off, at compile time,
+# every log line and every tracing span (one per host function call) in the whole
+# dependency tree.
+log = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
 staging-kusama-runtime = { workspace = true }
 staging-xcm = { workspace = true }
 
@@ -50,7 +58,7 @@ pallet-staking-async-ah-client = { workspace = true }
 
 [features]
 default = ["std", "try-runtime", "fuzzing"]
-fuzzing = []
+fuzzing = ["dep:log", "dep:tracing"]
 std = [
     "staging-kusama-runtime/std",
 	"codec/std",

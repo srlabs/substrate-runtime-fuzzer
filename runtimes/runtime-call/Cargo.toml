@@ -7,6 +7,11 @@ edition = "2024"
 
 ziggy = { workspace = true }
 
+# Not used directly: with the `fuzzing` feature, these switch off, at compile time,
+# every log line and every tracing span in the whole dependency tree.
+log = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
 codec = { workspace = true }
 
 polkadot-runtime = { workspace = true }
@@ -30,7 +35,7 @@ hex = { workspace = true }
 
 [features]
 default = ["std", "fuzzing"]
-fuzzing = []
+fuzzing = ["dep:log", "dep:tracing"]
 std = [
     "polkadot-runtime/std",
     "asset-hub-polkadot-runtime/std",

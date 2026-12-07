@@ -6780,11 +6780,11 @@ checksum = "c33070833c9ee02266356de0c43f723152bd38bd96ddf52c82b3af10c9138b28"
 name = "kitchensink-fuzzer"
 version = "0.1.0"
 dependencies = [
- "cid",
  "frame-metadata",
  "frame-support",
  "frame-system",
  "kitchensink-runtime",
+ "log",
  "node-primitives",
  "pallet-asset-conversion",
  "pallet-asset-rewards",
@@ -6823,6 +6823,8 @@ dependencies = [
  "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk.git?tag=polkadot-stable2606)",
  "sp-runtime",
  "sp-state-machine",
+ "substrate-templates-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -13881,6 +13883,7 @@ dependencies = [
  "frame-metadata",
  "frame-support",
  "frame-system",
+ "log",
  "node-primitives",
  "pallet-balances",
  "pallet-grandpa",
@@ -13897,9 +13900,12 @@ dependencies = [
  "sp-consensus-babe",
  "sp-consensus-beefy",
  "sp-core",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk.git?tag=polkadot-stable2606)",
  "sp-runtime",
  "sp-state-machine",
  "sp-tracing",
+ "substrate-templates-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -16612,6 +16618,7 @@ version = "0.1.0"
 dependencies = [
  "frame-support",
  "frame-system",
+ "log",
  "pallet-balances",
  "pallet-grandpa",
  "pallet-timestamp",
@@ -16620,6 +16627,8 @@ dependencies = [
  "sp-consensus-aura",
  "sp-runtime",
  "sp-state-machine",
+ "substrate-templates-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -17821,6 +17830,12 @@ dependencies = [
 [[package]]
 name = "substrate-templates-fuzzers"
 version = "0.1.0"
+dependencies = [
+ "parity-scale-codec",
+ "sp-core",
+ "sp-externalities",
+ "sp-state-machine",
+]
 
 [[package]]
 name = "substrate-wasm-builder"

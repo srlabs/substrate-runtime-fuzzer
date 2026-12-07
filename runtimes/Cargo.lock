@@ -859,6 +859,7 @@ dependencies = [
  "frame-metadata",
  "frame-support",
  "frame-system",
+ "log",
  "pallet-balances",
  "pallet-multisig",
  "pallet-proxy",
@@ -882,6 +883,8 @@ dependencies = [
  "sp-state-machine",
  "sp-trie",
  "staging-xcm",
+ "substrate-runtimes-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -1025,6 +1028,7 @@ dependencies = [
  "frame-metadata",
  "frame-support",
  "frame-system",
+ "log",
  "pallet-assets",
  "pallet-balances",
  "pallet-multisig",
@@ -1049,6 +1053,8 @@ dependencies = [
  "sp-state-machine",
  "sp-trie",
  "staging-xcm",
+ "substrate-runtimes-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -2116,6 +2122,7 @@ dependencies = [
  "frame-metadata",
  "frame-support",
  "frame-system",
+ "log",
  "pallet-balances",
  "pallet-broker",
  "pallet-multisig",
@@ -2130,7 +2137,9 @@ dependencies = [
  "sp-consensus-aura",
  "sp-runtime",
  "sp-state-machine",
+ "substrate-runtimes-fuzzers",
  "system-parachains-constants",
+ "tracing",
  "ziggy",
 ]
 
@@ -4332,6 +4341,7 @@ dependencies = [
  "frame-support",
  "frame-system",
  "kusama-runtime-constants",
+ "log",
  "pallet-bags-list",
  "pallet-balances",
  "pallet-bounties",
@@ -4362,6 +4372,8 @@ dependencies = [
  "sp-state-machine",
  "staging-kusama-runtime",
  "staging-xcm",
+ "substrate-runtimes-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -6649,6 +6661,7 @@ dependencies = [
  "frame-metadata",
  "frame-support",
  "frame-system",
+ "log",
  "pallet-balances",
  "pallet-identity",
  "pallet-multisig",
@@ -6667,6 +6680,8 @@ dependencies = [
  "sp-runtime",
  "sp-state-machine",
  "sp-trie",
+ "substrate-runtimes-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -6931,6 +6946,7 @@ dependencies = [
  "frame-metadata",
  "frame-support",
  "frame-system",
+ "log",
  "pallet-bags-list",
  "pallet-balances",
  "pallet-bounties",
@@ -6962,6 +6978,8 @@ dependencies = [
  "sp-runtime",
  "sp-state-machine",
  "staging-xcm",
+ "substrate-runtimes-fuzzers",
+ "tracing",
  "ziggy",
 ]
 
@@ -8107,12 +8125,14 @@ dependencies = [
  "coretime-polkadot-runtime",
  "glutton-kusama-runtime",
  "hex",
+ "log",
  "parity-scale-codec",
  "people-kusama-runtime",
  "people-polkadot-runtime",
  "polkadot-runtime",
  "sp-state-machine",
  "staging-kusama-runtime",
+ "tracing",
  "ziggy",
 ]
 
@@ -10028,6 +10048,12 @@ dependencies = [
 [[package]]
 name = "substrate-runtimes-fuzzers"
 version = "0.1.0"
+dependencies = [
+ "parity-scale-codec",
+ "sp-core",
+ "sp-externalities",
+ "sp-state-machine",
+]
 
 [[package]]
 name = "substrate-wasm-builder"
