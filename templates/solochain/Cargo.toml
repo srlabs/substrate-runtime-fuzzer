@@ -23,7 +23,7 @@ pallet-balances = { workspace = true }
 pallet-grandpa = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
+default = ["std", "try-runtime", "fuzzing"]
 fuzzing = []
 std = [
     "solochain-template-runtime/std",

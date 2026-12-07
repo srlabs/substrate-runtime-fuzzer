@@ -38,7 +38,7 @@ pallet-proxy = { workspace = true }
 pallet-multisig = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
+default = ["std", "try-runtime", "fuzzing"]
 fuzzing = []
 std = [
     "rococo-runtime/std",

@@ -29,7 +29,7 @@ sp-state-machine = { workspace = true }
 hex = { workspace = true }
 
 [features]
-default = ["std"]
+default = ["std", "fuzzing"]
 fuzzing = []
 std = [
     "polkadot-runtime/std",

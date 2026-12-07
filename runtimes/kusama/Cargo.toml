@@ -49,7 +49,7 @@ pallet-vesting = { workspace = true }
 pallet-staking-async-ah-client = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
+default = ["std", "try-runtime", "fuzzing"]
 fuzzing = []
 std = [
     "staging-kusama-runtime/std",

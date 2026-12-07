@@ -48,7 +48,7 @@ polkadot-parachain-primitives = { workspace = true }
 polkadot-primitives = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
+default = ["std", "try-runtime", "fuzzing"]
 fuzzing = []
 std = [
     "asset-hub-kusama-runtime/std",

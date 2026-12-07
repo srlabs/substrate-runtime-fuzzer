@@ -56,7 +56,7 @@ pallet-asset-conversion = { workspace = true }
 pallet-vesting = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
+default = ["std", "try-runtime", "fuzzing"]
 fuzzing = []
 std = [
     "kitchensink-runtime/std",

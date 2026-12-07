@@ -38,7 +38,7 @@ cumulus-pallet-parachain-system = { workspace = true }
 cumulus-test-relay-sproof-builder = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
+default = ["std", "try-runtime", "fuzzing"]
 fuzzing = []
 std = [
     "coretime-kusama-runtime/std",
