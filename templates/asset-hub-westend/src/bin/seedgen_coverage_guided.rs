@@ -260,12 +260,14 @@ fn assets_lifecycle() -> Vec<u8> {
 
 // ─── Asset conversion (native <-> asset 2) ───────────────────────────────────
 
-fn native() -> Box<staging_xcm::v5::Location> {
-    Box::new(Location::parent())
+use xcm::v5;
+
+fn native() -> v5::Location {
+    Location::parent()
 }
 
-fn trust_backed(id: u128) -> Box<staging_xcm::v5::Location> {
-    Box::new(Location::new(0, [PalletInstance(50), GeneralIndex(id)]))
+fn trust_backed(id: u128) -> v5::Location {
+    Location::new(0, [PalletInstance(50), GeneralIndex(id)])
 }
 
 fn asset_conversion_pool() -> Vec<u8> {
@@ -277,16 +279,16 @@ fn asset_conversion_pool() -> Vec<u8> {
         false,
         0,
         ac(C::create_pool {
-            asset1: native(),
-            asset2: trust_backed(2),
+            asset1: Box::new(native()),
+            asset2: Box::new(trust_backed(2)),
         }),
     ));
     d.extend(ext(
         false,
         0,
         ac(C::add_liquidity {
-            asset1: native(),
-            asset2: trust_backed(2),
+            asset1: Box::new(native()),
+            asset2: Box::new(trust_backed(2)),
             amount1_desired: 10_000 * UNITS,
             amount2_desired: 100_000 * UNITS,
             amount1_min: 1,
@@ -298,8 +300,8 @@ fn asset_conversion_pool() -> Vec<u8> {
         true,
         1,
         ac(C::add_liquidity {
-            asset1: native(),
-            asset2: trust_backed(2),
+            asset1: Box::new(native()),
+            asset2: Box::new(trust_backed(2)),
             amount1_desired: 1_000 * UNITS,
             amount2_desired: 10_000 * UNITS,
             amount1_min: 1,
@@ -311,7 +313,7 @@ fn asset_conversion_pool() -> Vec<u8> {
         false,
         2,
         ac(C::swap_exact_tokens_for_tokens {
-            path: vec![native(), trust_backed(2)],
+            path: vec![Box::new(native()), Box::new(trust_backed(2))],
             amount_in: 10 * UNITS,
             amount_out_min: 1,
             send_to: account(2),
@@ -322,7 +324,7 @@ fn asset_conversion_pool() -> Vec<u8> {
         false,
         1,
         ac(C::swap_tokens_for_exact_tokens {
-            path: vec![trust_backed(2), native()],
+            path: vec![Box::new(trust_backed(2)), Box::new(native())],
             amount_out: 5 * UNITS,
             amount_in_max: 1_000 * UNITS,
             send_to: account(3),
@@ -333,16 +335,16 @@ fn asset_conversion_pool() -> Vec<u8> {
         false,
         3,
         ac(C::touch {
-            asset1: native(),
-            asset2: trust_backed(2),
+            asset1: Box::new(native()),
+            asset2: Box::new(trust_backed(2)),
         }),
     ));
     d.extend(ext(
         true,
         0,
         ac(C::remove_liquidity {
-            asset1: native(),
-            asset2: trust_backed(2),
+            asset1: Box::new(native()),
+            asset2: Box::new(trust_backed(2)),
             lp_token_burn: 1_000 * UNITS,
             amount1_min_receive: 1,
             amount2_min_receive: 1,
