@@ -70,6 +70,15 @@ fn build_seeds() -> Vec<(String, Vec<u8>)> {
             "treasury_multi_asset_bounties".into(),
             treasury_multi_asset_bounties(),
         ),
+        ("psm_lifecycle".into(), psm_lifecycle()),
+        ("scheduler_via_root".into(), scheduler_via_root()),
+        ("vesting_schedules".into(), vesting_schedules()),
+        ("ranked_polls_referenda".into(), ranked_polls_referenda()),
+        ("broker_regions".into(), broker_regions()),
+        (
+            "whitelist_deferred_tx_pause".into(),
+            whitelist_deferred_tx_pause(),
+        ),
     ]
 }
 
@@ -1253,7 +1262,7 @@ fn root_via_democracy() -> Vec<u8> {
         ],
     });
     let mut d = Vec::new();
-    enact_as_root(&mut d, 0, setup);
+    enact_as_root(&mut d, 0, &setup);
     // Root setup has been enacted: use the unlocked pallets.
     for who in [2u8, 3, 4] {
         d.extend(ext(
@@ -1826,7 +1835,7 @@ fn alliance_fellowship_salary() -> Vec<u8> {
             }),
         ));
     }
-    enact_as_root(&mut d, 1, setup);
+    enact_as_root(&mut d, 1, &setup);
     // Alliance motions: fellows 0..=2 propose via `Alliance::propose`.
     let cid = Cid {
         version: Version::V1,
@@ -2000,7 +2009,7 @@ fn treasury_multi_asset_bounties() -> Vec<u8> {
         1,
         RuntimeCall::Preimage(pallet_preimage::Call::note_preimage { bytes: metadata }),
     ));
-    enact_as_root(&mut d, 0, setup);
+    enact_as_root(&mut d, 0, &setup);
     // Treasury spend payouts.
     d.extend(ext(false, 2, treasury(T::payout { index: 0 })));
     d.extend(ext(false, 2, treasury(T::check_status { index: 0 })));
@@ -2133,5 +2142,900 @@ fn treasury_multi_asset_bounties() -> Vec<u8> {
             child_bounty_id: None,
         }),
     ));
+    d
+}
+
+// ─── raw calls for pallets this crate does not depend on ────────────────────
+
+/// Build a `RuntimeCall` from its pallet index, call index and SCALE-encoded
+/// arguments. Decoding validates the bytes against the runtime's call enum.
+fn raw_call<P: frame_support::traits::PalletInfoAccess>(
+    call_index: u8,
+    args: &impl Encode,
+) -> RuntimeCall {
+    use codec::Decode;
+    let mut v = vec![u8::try_from(P::index()).expect("fits"), call_index];
+    args.encode_to(&mut v);
+    RuntimeCall::decode(&mut &v[..]).expect("valid call encoding")
+}
+
+// ─── PSM (Peg Stability Module) ─────────────────────────────────────────────
+//
+// Coverage: pallet-psm at 535/597 lines never executed. `CreateOrigin` is
+// `EnsureAssetOwner`, so a signed asset owner can create a PSM and use signed
+// admins. This seed creates internal asset 100 (12 decimals) and externals
+// 101 (6), 102 (18) and 103 (40, out of range), then walks create / add
+// externals / fees / ceilings / mint / redeem / circuit breaker / admin
+// changes, with error paths, and a second PSM on asset 9 that is removed.
+
+fn psm_lifecycle() -> Vec<u8> {
+    use codec::Compact;
+    use kitchensink_runtime::{OriginCaller, Psm};
+    use sp_runtime::Permill;
+    const INTERNAL: u32 = 100;
+    const EXT6: u32 = 101;
+    const EXT18: u32 = 102;
+    const FAR: u32 = 103;
+    // pallet-psm call indices (stable2611).
+    const MINT: u8 = 0;
+    const REDEEM: u8 = 1;
+    const CREATE_PSM: u8 = 2;
+    const REMOVE_PSM: u8 = 3;
+    const SET_MINTING_FEE: u8 = 4;
+    const SET_REDEMPTION_FEE: u8 = 5;
+    const SET_MAX_DEBT: u8 = 6;
+    const SET_ASSET_STATUS: u8 = 7;
+    const SET_CEILING: u8 = 8;
+    const ADD_EXTERNAL: u8 = 9;
+    const REMOVE_EXTERNAL: u8 = 10;
+    const SET_FULL_ADMIN: u8 = 11;
+    const SET_EMERGENCY_ADMIN: u8 = 12;
+    // CircuitBreakerLevel variant indices.
+    const ALL_ENABLED: u8 = 0;
+    const MINTING_DISABLED: u8 = 1;
+    const ALL_DISABLED: u8 = 2;
+
+    let assets = |c: pallet_assets::Call<
+        kitchensink_runtime::Runtime,
+        pallet_assets::Instance1,
+    >| RuntimeCall::Assets(c);
+    let psm = |idx: u8, args: &dyn Fn(&mut Vec<u8>)| -> RuntimeCall {
+        let mut a = Vec::new();
+        args(&mut a);
+        raw_call::<Psm>(idx, &RawArgs(a))
+    };
+    let signed = |i: u8| OriginCaller::system(frame_system::RawOrigin::Signed(account(i)));
+    let create = |asset: u32, full: u8, emergency: u8, min_swap: u128| {
+        psm(CREATE_PSM, &move |a| {
+            asset.encode_to(a);
+            signed(full).encode_to(a);
+            signed(emergency).encode_to(a);
+            account(3).encode_to(a);
+            (1_000_000_000_000_000_000_u128).encode_to(a);
+            min_swap.encode_to(a);
+        })
+    };
+    let pair = |idx: u8, ext: u32| psm(idx, &move |a| (INTERNAL, ext).encode_to(a));
+    let pair_fee =
+        |idx: u8, ext: u32, fee: Permill| psm(idx, &move |a| (INTERNAL, ext, fee).encode_to(a));
+    let status = |ext: u32, level: u8| {
+        psm(SET_ASSET_STATUS, &move |a| {
+            (INTERNAL, ext, level).encode_to(a);
+        })
+    };
+    let swap = |idx: u8, ext: u32, amount: u128, max_fee: Permill| {
+        psm(idx, &move |a| (INTERNAL, ext, amount, max_fee).encode_to(a))
+    };
+
+    let mut d = Vec::new();
+    // Assets: owner/admin/issuer is account 0.
+    for (id, decimals) in [(INTERNAL, 12u8), (EXT6, 6), (EXT18, 18), (FAR, 40)] {
+        d.extend(ext(
+            false,
+            0,
+            assets(pallet_assets::Call::create {
+                id: Compact(id),
+                admin: lookup(0),
+                min_balance: 1,
+            }),
+        ));
+        d.extend(ext(
+            false,
+            0,
+            assets(pallet_assets::Call::set_metadata {
+                id: Compact(id),
+                name: b"psm".to_vec(),
+                symbol: b"P".to_vec(),
+                decimals,
+            }),
+        ));
+    }
+    for (id, amount) in [
+        (EXT6, 1_000_000 * 1_000_000u128),
+        (EXT18, 1_000 * 10u128.pow(18)),
+    ] {
+        for who in [1u8, 2] {
+            d.extend(ext(
+                false,
+                0,
+                assets(pallet_assets::Call::mint {
+                    id: Compact(id),
+                    beneficiary: lookup(who),
+                    amount,
+                }),
+            ));
+        }
+    }
+    // The PSM account needs a provider to hold non-sufficient external assets.
+    let psm_account = pallet_psm_account(INTERNAL);
+    d.extend(ext(
+        false,
+        0,
+        RuntimeCall::Balances(pallet_balances::Call::transfer_keep_alive {
+            dest: MultiAddress::Id(psm_account),
+            value: 10 * DOLLARS,
+        }),
+    ));
+    // Error paths: not the asset owner, zero min swap.
+    d.extend(ext(false, 2, create(INTERNAL, 0, 1, 1_000)));
+    d.extend(ext(false, 0, create(INTERNAL, 0, 1, 0)));
+    // Create: full admin = account 0, emergency admin = account 1.
+    d.extend(ext(false, 0, create(INTERNAL, 0, 1, 1_000)));
+    d.extend(ext(false, 0, create(INTERNAL, 0, 1, 1_000))); // PsmAlreadyExists
+    d.extend(ext(false, 0, pair(ADD_EXTERNAL, EXT6)));
+    d.extend(ext(false, 0, pair(ADD_EXTERNAL, EXT18)));
+    d.extend(ext(false, 0, pair(ADD_EXTERNAL, FAR))); // DecimalsRangeExceeded
+    d.extend(ext(false, 1, pair(ADD_EXTERNAL, 9))); // emergency admin: InsufficientPrivilege
+    d.extend(ext(
+        false,
+        0,
+        pair_fee(SET_CEILING, EXT6, Permill::from_percent(60)),
+    ));
+    d.extend(ext(
+        false,
+        0,
+        pair_fee(SET_CEILING, EXT18, Permill::from_percent(40)),
+    ));
+    d.extend(ext(
+        false,
+        0,
+        pair_fee(SET_MINTING_FEE, EXT6, Permill::from_percent(1)),
+    ));
+    d.extend(ext(
+        false,
+        0,
+        pair_fee(SET_REDEMPTION_FEE, EXT6, Permill::from_percent(2)),
+    ));
+    d.extend(ext(
+        false,
+        0,
+        pair_fee(SET_MINTING_FEE, EXT18, Permill::from_parts(500)),
+    ));
+    d.extend(ext(
+        false,
+        0,
+        pair_fee(SET_REDEMPTION_FEE, 9, Permill::from_percent(1)),
+    )); // AssetNotApproved
+        // Mint and redeem in both decimal directions, plus error paths.
+    let five = Permill::from_percent(5);
+    d.extend(ext(false, 1, swap(MINT, EXT6, 1_000 * 1_000_000, five)));
+    d.extend(ext(false, 2, swap(MINT, EXT18, 50 * 10u128.pow(18), five)));
+    d.extend(ext(
+        false,
+        1,
+        swap(MINT, EXT6, 1_000 * 1_000_000, Permill::zero()),
+    )); // FeeTooHigh
+    d.extend(ext(false, 1, swap(MINT, EXT6, 1, five))); // below minimum
+    d.extend(ext(false, 1, swap(MINT, FAR, 1_000, five))); // UnsupportedAsset
+    d.extend(ext(true, 1, swap(REDEEM, EXT6, 400 * 10u128.pow(12), five)));
+    d.extend(ext(
+        false,
+        2,
+        swap(REDEEM, EXT18, 10 * 10u128.pow(12), five),
+    ));
+    d.extend(ext(
+        false,
+        2,
+        swap(REDEEM, EXT6, 10_000 * 10u128.pow(12), five),
+    )); // InsufficientReserve
+        // Circuit breaker by the emergency admin.
+    d.extend(ext(false, 1, status(EXT6, MINTING_DISABLED)));
+    d.extend(ext(false, 1, swap(MINT, EXT6, 1_000 * 1_000_000, five))); // MintingStopped
+    d.extend(ext(false, 1, swap(REDEEM, EXT6, 10 * 10u128.pow(12), five)));
+    d.extend(ext(false, 1, status(EXT6, ALL_DISABLED)));
+    d.extend(ext(false, 1, swap(REDEEM, EXT6, 10 * 10u128.pow(12), five))); // AllSwapsStopped
+    d.extend(ext(false, 0, status(EXT6, ALL_ENABLED)));
+    // Debt ceiling.
+    d.extend(ext(
+        false,
+        0,
+        psm(SET_MAX_DEBT, &|a| (INTERNAL, 1_000u128).encode_to(a)),
+    ));
+    d.extend(ext(false, 1, swap(MINT, EXT6, 1_000 * 1_000_000, five))); // ExceedsMaxPsmDebt
+    d.extend(ext(
+        false,
+        0,
+        psm(SET_MAX_DEBT, &|a| (INTERNAL, 10u128.pow(30)).encode_to(a)),
+    ));
+    // Removals with debt outstanding, then admin rotation.
+    d.extend(ext(false, 0, pair(REMOVE_EXTERNAL, EXT18))); // AssetHasDebt
+    d.extend(ext(false, 0, psm(REMOVE_PSM, &|a| INTERNAL.encode_to(a)))); // PsmHasDebt
+    d.extend(ext(
+        false,
+        0,
+        psm(SET_EMERGENCY_ADMIN, &move |a| {
+            (INTERNAL, signed(2)).encode_to(a);
+        }),
+    ));
+    d.extend(ext(
+        false,
+        0,
+        psm(SET_FULL_ADMIN, &move |a| (INTERNAL, signed(4)).encode_to(a)),
+    ));
+    d.extend(ext(false, 0, pair_fee(SET_MINTING_FEE, EXT6, five))); // old admin: BadOrigin
+    d.extend(ext(
+        false,
+        4,
+        pair_fee(SET_MINTING_FEE, EXT6, Permill::zero()),
+    ));
+    // A second PSM on genesis asset 9 (owned by account 0), removed at once.
+    d.extend(ext(
+        true,
+        0,
+        psm(CREATE_PSM, &move |a| {
+            9u32.encode_to(a);
+            signed(0).encode_to(a);
+            signed(0).encode_to(a);
+            account(0).encode_to(a);
+            1_000_000u128.encode_to(a);
+            1u128.encode_to(a);
+        }),
+    ));
+    d.extend(ext(false, 0, psm(REMOVE_PSM, &|a| 9u32.encode_to(a))));
+    d
+}
+
+/// Pre-encoded argument bytes, appended verbatim (no length prefix).
+struct RawArgs(Vec<u8>);
+
+impl Encode for RawArgs {
+    fn encode_to<T: codec::Output + ?Sized>(&self, dest: &mut T) {
+        dest.write(&self.0);
+    }
+}
+
+/// `pallet_psm::Pallet::psm_account`: blake2-256 of
+/// `(PalletId::TYPE_ID, PsmPalletId, internal_asset)`, i.e. `(b"modl", b"py/pegsm", id)`.
+fn pallet_psm_account(internal_asset: u32) -> AccountId {
+    let entropy = (
+        *b"modl",
+        frame_support::PalletId(*b"py/pegsm"),
+        internal_asset,
+    )
+        .using_encoded(sp_crypto_hashing::blake2_256);
+    entropy.into()
+}
+
+// ─── Scheduler ───────────────────────────────────────────────────────────────
+//
+// Coverage: pallet-scheduler at 735/841 lines never executed; only the agenda
+// service path used by Democracy enactment ran. `ScheduleOrigin` is Root, so
+// a batch of scheduler calls is enacted through Democracy: periodic tasks, a
+// named task that fails and is retried, a large call stored as a preimage,
+// cancellations, and error paths. Then blocks advance so the agenda runs.
+
+fn scheduler_via_root() -> Vec<u8> {
+    use kitchensink_runtime::Scheduler;
+    const SCHEDULE: u8 = 0;
+    const SCHEDULE_NAMED: u8 = 2;
+    const CANCEL_NAMED: u8 = 3;
+    const SCHEDULE_AFTER: u8 = 4;
+    const SCHEDULE_NAMED_AFTER: u8 = 5;
+    const SET_RETRY_NAMED: u8 = 7;
+    const CANCEL_RETRY_NAMED: u8 = 9;
+    type Period = Option<(u32, u32)>;
+
+    let after = |after: u32, periodic: Period, priority: u8, call: RuntimeCall| {
+        raw_call::<Scheduler>(SCHEDULE_AFTER, &(after, periodic, priority, call))
+    };
+    let named_after = |id: u8, after: u32, periodic: Period, priority: u8, call: RuntimeCall| {
+        raw_call::<Scheduler>(
+            SCHEDULE_NAMED_AFTER,
+            &([id; 32], after, periodic, priority, call),
+        )
+    };
+    // Fails when dispatched (no referendum 99), so retries kick in.
+    let failing =
+        RuntimeCall::Democracy(pallet_democracy::Call::cancel_referendum { ref_index: 99 });
+    // Over 128 bytes encoded: the scheduler stores it via the preimage pallet.
+    let big = RuntimeCall::System(frame_system::Call::remark_with_event {
+        remark: vec![7; 300],
+    });
+
+    let setup = RuntimeCall::Utility(pallet_utility::Call::force_batch {
+        calls: vec![
+            after(1, Some((2, 3)), 0, remark(1)),
+            named_after(1, 2, None, 255, failing.clone()),
+            raw_call::<Scheduler>(SET_RETRY_NAMED, &([1u8; 32], 2u8, 1u32)),
+            named_after(2, 3, Some((1, 2)), 10, failing.clone()),
+            raw_call::<Scheduler>(SET_RETRY_NAMED, &([2u8; 32], 1u8, 2u32)),
+            raw_call::<Scheduler>(CANCEL_RETRY_NAMED, &[2u8; 32]),
+            named_after(3, 10, None, 1, remark(3)),
+            raw_call::<Scheduler>(CANCEL_NAMED, &[3u8; 32]),
+            raw_call::<Scheduler>(CANCEL_NAMED, &[9u8; 32]), // NotFound
+            named_after(1, 4, None, 0, remark(4)),           // FailedToSchedule (name taken)
+            after(2, None, 128, big),
+            after(3, None, 0, failing),
+            // Absolute block in the past: TargetBlockNumberInPast.
+            raw_call::<Scheduler>(SCHEDULE, &(1u32, None::<(u32, u32)>, 0u8, remark(5))),
+            raw_call::<Scheduler>(
+                SCHEDULE_NAMED,
+                &([5u8; 32], 1u32, None::<(u32, u32)>, 0u8, remark(6)),
+            ),
+            // A scheduled task that itself schedules (nested Root dispatch).
+            after(1, None, 0, after(1, None, 0, remark(8))),
+        ],
+    });
+    let mut d = Vec::new();
+    enact_as_root(&mut d, 0, &setup);
+    advance_blocks(&mut d, 12);
+    d
+}
+
+// ─── Vesting ─────────────────────────────────────────────────────────────────
+//
+// Coverage: pallet-vesting at 302/333 lines never executed in lib.rs. The
+// harness filters `vested_transfer`, so no schedule ever exists. Root
+// (`force_vested_transfer`) creates several schedules, including invalid ones,
+// then the beneficiaries vest, merge schedules and hit the vesting lock.
+
+fn vesting_schedules() -> Vec<u8> {
+    use pallet_vesting::{Call as V, VestingInfo};
+    let vesting = |c: V<kitchensink_runtime::Runtime>| RuntimeCall::Vesting(c);
+    let force = |to: u8, locked: u128, per_block: u128, start: u32| {
+        vesting(V::force_vested_transfer {
+            source: lookup(0),
+            target: lookup(to),
+            schedule: VestingInfo::new(locked, per_block, start),
+        })
+    };
+    let setup = RuntimeCall::Utility(pallet_utility::Call::force_batch {
+        calls: vec![
+            force(3, 1_000 * DOLLARS, 10 * DOLLARS, 1),
+            force(3, 2_000 * DOLLARS, DOLLARS, 20),
+            force(3, 500 * DOLLARS, 500 * DOLLARS, 0), // fully vested next block
+            force(4, 1_000 * DOLLARS, 100 * DOLLARS, 5),
+            force(4, 300 * DOLLARS, 3 * DOLLARS, 2),
+            force(2, 1_000 * DOLLARS, 0, 1), // InvalidScheduleParams
+            force(2, DOLLARS, DOLLARS, 1),   // AmountLow
+            vesting(V::force_remove_vesting_schedule {
+                target: lookup(4),
+                schedule_index: 1,
+            }),
+            vesting(V::force_remove_vesting_schedule {
+                target: lookup(4),
+                schedule_index: 7, // InvalidScheduleParams
+            }),
+        ],
+    });
+    let mut d = Vec::new();
+    enact_as_root(&mut d, 0, &setup);
+    d.extend(ext(false, 3, vesting(V::vest {})));
+    d.extend(ext(false, 1, vesting(V::vest_other { target: lookup(4) })));
+    d.extend(ext(false, 2, vesting(V::vest {}))); // NotVesting
+    d.extend(ext(
+        false,
+        3,
+        vesting(V::merge_schedules {
+            schedule1_index: 0,
+            schedule2_index: 1,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        3,
+        vesting(V::merge_schedules {
+            schedule1_index: 0,
+            schedule2_index: 0,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        3,
+        vesting(V::merge_schedules {
+            schedule1_index: 0,
+            schedule2_index: 9,
+        }),
+    ));
+    // Spending into the vesting lock fails, a small transfer succeeds.
+    d.extend(ext(
+        false,
+        3,
+        RuntimeCall::Balances(pallet_balances::Call::transfer_allow_death {
+            dest: lookup(1),
+            value: 9_999_000 * DOLLARS,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        4,
+        RuntimeCall::Balances(pallet_balances::Call::transfer_keep_alive {
+            dest: lookup(1),
+            value: DOLLARS,
+        }),
+    ));
+    advance_blocks(&mut d, 6);
+    d.extend(ext(false, 4, vesting(V::vest {})));
+    d.extend(ext(false, 2, vesting(V::vest_other { target: lookup(3) })));
+    advance_blocks(&mut d, 3);
+    d
+}
+
+// ─── RankedPolls (pallet-referenda Instance2) ───────────────────────────────
+//
+// Coverage: pallet-referenda at 529/616 lines never executed. The harness
+// drops every `Referenda::submit` and any submit with a Root proposal origin,
+// and the only track (0) maps from Root alone. Track origins are a dynamic
+// parameter, so Root maps `Signed(2)` and `Signed(3)` to track 0; ranked
+// members then submit, deposit, vote and let referenda prepare, queue (track 0
+// has max_deciding 1), confirm, enact and time out.
+
+fn ranked_polls_referenda() -> Vec<u8> {
+    use frame_support::traits::schedule::DispatchTime;
+    use kitchensink_runtime::{dynamic_params::referenda, OriginCaller, RuntimeParameters};
+    use pallet_referenda::Call as R;
+    type Polls = R<kitchensink_runtime::Runtime, pallet_referenda::Instance2>;
+    let polls = |c: Polls| RuntimeCall::RankedPolls(c);
+    let ranked = |c: pallet_ranked_collective::Call<kitchensink_runtime::Runtime>| {
+        RuntimeCall::RankedCollective(c)
+    };
+    let signed = |who: u8| OriginCaller::system(frame_system::RawOrigin::Signed(account(who)));
+
+    let origins = RuntimeParameters::Referenda(referenda::Parameters::Origins(
+        referenda::Origins,
+        Some(frame_support::BoundedVec::truncate_from(vec![
+            (OriginCaller::system(frame_system::RawOrigin::Root), 0),
+            (signed(2), 0),
+            (signed(3), 0),
+        ])),
+    ));
+    let setup = RuntimeCall::Utility(pallet_utility::Call::force_batch {
+        calls: vec![
+            raw_call::<kitchensink_runtime::Parameters>(0, &origins),
+            ranked(pallet_ranked_collective::Call::add_member { who: lookup(1) }),
+            ranked(pallet_ranked_collective::Call::add_member { who: lookup(2) }),
+            ranked(pallet_ranked_collective::Call::add_member { who: lookup(3) }),
+            ranked(pallet_ranked_collective::Call::promote_member { who: lookup(1) }),
+            ranked(pallet_ranked_collective::Call::promote_member { who: lookup(1) }),
+        ],
+    });
+    let submit = |who: u8, call: &RuntimeCall, after: u32| {
+        polls(R::submit {
+            proposal_origin: Box::new(signed(who)),
+            proposal: inline(call),
+            enactment_moment: DispatchTime::After(after),
+        })
+    };
+    let vote = |poll: u32, aye: bool| ranked(pallet_ranked_collective::Call::vote { poll, aye });
+    let metadata = b"ranked poll 1".to_vec();
+
+    let mut d = Vec::new();
+    enact_as_root(&mut d, 0, &setup);
+    // #0: passes and is enacted as Signed(2).
+    d.extend(ext(false, 2, submit(2, &remark(20), 1)));
+    // #1: queued behind #0, then rejected.
+    d.extend(ext(false, 3, submit(3, &remark(21), 2)));
+    // #2: never gets a decision deposit, times out undecided eventually.
+    d.extend(ext(
+        false,
+        2,
+        submit(
+            2,
+            &RuntimeCall::Balances(pallet_balances::Call::transfer_keep_alive {
+                dest: lookup(4),
+                value: DOLLARS,
+            }),
+            1,
+        ),
+    ));
+    // Unmapped origin: BadTrack (well, NoTrack).
+    d.extend(ext(false, 4, submit(4, &remark(22), 1)));
+    d.extend(ext(false, 3, polls(R::place_decision_deposit { index: 0 })));
+    d.extend(ext(false, 2, polls(R::place_decision_deposit { index: 1 })));
+    d.extend(ext(false, 2, polls(R::place_decision_deposit { index: 1 }))); // HasDeposit
+    d.extend(ext(
+        false,
+        0,
+        RuntimeCall::Preimage(pallet_preimage::Call::note_preimage {
+            bytes: metadata.clone(),
+        }),
+    ));
+    d.extend(ext(
+        false,
+        3,
+        polls(R::set_metadata {
+            index: 1,
+            maybe_hash: Some(BlakeTwo256::hash(&metadata)),
+        }),
+    ));
+    d.extend(ext(false, 1, vote(0, true)));
+    d.extend(ext(false, 2, vote(0, true)));
+    d.extend(ext(false, 3, vote(0, true)));
+    d.extend(ext(false, 4, vote(0, true))); // NotMember
+    d.extend(ext(false, 1, vote(1, false)));
+    d.extend(ext(false, 2, vote(1, false)));
+    d.extend(ext(false, 3, vote(1, true)));
+    // Prepare (4) + confirm (2) + enactment, then #1 gets its turn.
+    advance_blocks(&mut d, 8);
+    d.extend(ext(false, 3, vote(1, false)));
+    d.extend(ext(
+        false,
+        1,
+        ranked(pallet_ranked_collective::Call::cleanup_poll {
+            poll_index: 0,
+            max: 10,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        3,
+        polls(R::refund_decision_deposit { index: 0 }),
+    ));
+    d.extend(ext(
+        false,
+        2,
+        polls(R::refund_submission_deposit { index: 0 }),
+    ));
+    advance_blocks(&mut d, 8);
+    d.extend(ext(
+        false,
+        2,
+        polls(R::refund_decision_deposit { index: 1 }),
+    ));
+    d.extend(ext(
+        false,
+        3,
+        polls(R::set_metadata {
+            index: 1,
+            maybe_hash: None,
+        }),
+    ));
+    advance_blocks(&mut d, 2);
+    d
+}
+
+// ─── Broker regions ──────────────────────────────────────────────────────────
+//
+// Coverage: broker dispatchable_impls 420/524 and tick_impls 324/330 lines
+// never executed in the corpus. Root configures short regions, reserves and
+// leases cores and starts sales; then buyers partition, interlace, assign,
+// pool, transfer and renew regions, and blocks advance through sale rotations
+// so `do_tick` commits timeslices, processes the pool and revenue.
+
+/// Timeslice at which regions bought in the first sale of `broker_regions`
+/// begin (determined by the block in which the Root batch is enacted).
+const BROKER_REGION_BEGIN: u32 = 6;
+
+fn broker_regions() -> Vec<u8> {
+    use pallet_broker::{
+        Call as B, ConfigRecord, CoreAssignment, CoreMask, Finality, RegionId, ScheduleItem,
+    };
+    use sp_runtime::Perbill;
+    let broker = |c: B<kitchensink_runtime::Runtime>| RuntimeCall::Broker(c);
+    let region = |begin: u32, core: u16, mask: CoreMask| RegionId { begin, core, mask };
+    let full = CoreMask::complete();
+    let lo = CoreMask::from_chunk(0, 40);
+    let hi = CoreMask::from_chunk(40, 80);
+    let b = BROKER_REGION_BEGIN;
+
+    let setup = RuntimeCall::Utility(pallet_utility::Call::force_batch {
+        calls: vec![
+            broker(B::configure {
+                config: ConfigRecord {
+                    advance_notice: 2,
+                    interlude_length: 1,
+                    leadin_length: 1,
+                    region_length: 3,
+                    ideal_bulk_proportion: Perbill::from_percent(50),
+                    limit_cores_offered: None,
+                    renewal_bump: Perbill::from_percent(10),
+                    contribution_timeout: 3,
+                },
+            }),
+            broker(B::reserve {
+                workload: frame_support::BoundedVec::truncate_from(vec![ScheduleItem {
+                    mask: full,
+                    assignment: CoreAssignment::Pool,
+                }]),
+            }),
+            broker(B::set_lease {
+                task: 1000,
+                until: 30,
+            }),
+            broker(B::start_sales {
+                end_price: DOLLARS,
+                extra_cores: 3,
+            }),
+        ],
+    });
+    let mut d = Vec::new();
+    enact_as_root(&mut d, 0, &setup);
+    advance_blocks(&mut d, 2); // interlude
+                               // Cores 0 (reservation) and 1 (lease) are not for sale: 2, 3, 4 are.
+    for who in [1u8, 2, 3] {
+        d.extend(ext(
+            false,
+            who,
+            broker(B::purchase {
+                price_limit: 1_000 * DOLLARS,
+            }),
+        ));
+    }
+    d.extend(ext(
+        false,
+        4,
+        broker(B::purchase {
+            price_limit: 1_000 * DOLLARS,
+        }),
+    )); // SoldOut
+    d.extend(ext(
+        false,
+        1,
+        broker(B::partition {
+            region_id: region(b, 2, full),
+            pivot: 1,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        1,
+        broker(B::interlace {
+            region_id: region(b + 1, 2, full),
+            pivot: lo,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        1,
+        broker(B::assign {
+            region_id: region(b, 2, full),
+            task: 2000,
+            finality: Finality::Provisional,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        1,
+        broker(B::pool {
+            region_id: region(b + 1, 2, lo),
+            payee: account(1),
+            finality: Finality::Final,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        1,
+        broker(B::transfer {
+            region_id: region(b + 1, 2, hi),
+            new_owner: account(4),
+        }),
+    ));
+    d.extend(ext(
+        false,
+        4,
+        broker(B::assign {
+            region_id: region(b + 1, 2, hi),
+            task: 3000,
+            finality: Finality::Final,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        2,
+        broker(B::pool {
+            region_id: region(b, 3, full),
+            payee: account(2),
+            finality: Finality::Final,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        3,
+        broker(B::assign {
+            region_id: region(b, 4, full),
+            task: 4000,
+            finality: Finality::Final,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        4,
+        broker(B::purchase_credit {
+            amount: 10 * DOLLARS,
+            beneficiary: account(4),
+        }),
+    ));
+    advance_blocks(&mut d, 6);
+    d.extend(ext(false, 3, broker(B::renew { core: 4 })));
+    d.extend(ext(false, 1, broker(B::renew { core: 2 })));
+    d.extend(ext(
+        false,
+        2,
+        broker(B::purchase {
+            price_limit: 1_000 * DOLLARS,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        1,
+        broker(B::claim_revenue {
+            region_id: region(b + 1, 2, lo),
+            max_timeslices: 5,
+        }),
+    ));
+    d.extend(ext(
+        false,
+        2,
+        broker(B::claim_revenue {
+            region_id: region(b, 3, full),
+            max_timeslices: 5,
+        }),
+    ));
+    advance_blocks(&mut d, 10);
+    d.extend(ext(
+        false,
+        1,
+        broker(B::drop_region {
+            region_id: region(b, 2, full),
+        }),
+    ));
+    d.extend(ext(
+        false,
+        2,
+        broker(B::drop_contribution {
+            region_id: region(b, 3, full),
+        }),
+    ));
+    d.extend(ext(false, 3, broker(B::drop_history { when: b })));
+    d.extend(ext(
+        false,
+        3,
+        broker(B::drop_renewal {
+            core: 4,
+            when: b + 3,
+        }),
+    ));
+    advance_blocks(&mut d, 4);
+    d
+}
+
+// ─── Whitelist deferred dispatch + TxPause ───────────────────────────────────
+//
+// Coverage: whitelist 15% (the deferred / relayer dispatch path never ran) and
+// tx-pause 29% (pause/unpause never succeeded). Root defers two calls by
+// dispatching them before they are whitelisted, whitelists them, and signed
+// relayers then dispatch them. TxPause pauses a call, which is then filtered,
+// and unpauses it.
+fn whitelist_deferred_tx_pause() -> Vec<u8> {
+    use pallet_whitelist::Call as W;
+    let wl = |c: W<kitchensink_runtime::Runtime>| RuntimeCall::Whitelist(c);
+    // pallet-tx-pause is not a direct dependency: build its calls from their
+    // encoding (call 0 = pause, 1 = unpause; the name is two bounded byte vecs).
+    let pause = |pallet: &[u8], call: &[u8]| {
+        raw_call::<kitchensink_runtime::TxPause>(0, &(pallet.to_vec(), call.to_vec()))
+    };
+    let unpause = |pallet: &[u8], call: &[u8]| {
+        raw_call::<kitchensink_runtime::TxPause>(1, &(pallet.to_vec(), call.to_vec()))
+    };
+    let witness = Weight::from_parts(1_000_000_000, 100_000);
+    // Dispatched by hash (needs a preimage) and by value.
+    let by_hash = RuntimeCall::System(frame_system::Call::remark_with_event {
+        remark: b"whitelisted".to_vec(),
+    });
+    let by_value = RuntimeCall::Balances(pallet_balances::Call::force_transfer {
+        source: lookup(1),
+        dest: lookup(3),
+        value: 5 * DOLLARS,
+    });
+    let never_whitelisted = RuntimeCall::System(frame_system::Call::remark {
+        remark: b"not whitelisted".to_vec(),
+    });
+    let encoded = by_hash.encode();
+    let len = u32::try_from(encoded.len()).expect("fits");
+    let hash_of = |c: &RuntimeCall| BlakeTwo256::hash(&c.encode());
+    let (h_hash, h_value, h_never) = (
+        hash_of(&by_hash),
+        hash_of(&by_value),
+        hash_of(&never_whitelisted),
+    );
+    let dispatch = |hash| {
+        wl(W::dispatch_whitelisted_call {
+            call_hash: hash,
+            call_encoded_len: len,
+            call_weight_witness: witness,
+        })
+    };
+    let with_preimage = |c: &RuntimeCall| {
+        wl(W::dispatch_whitelisted_call_with_preimage {
+            call: Box::new(c.clone()),
+        })
+    };
+    let paused = || {
+        RuntimeCall::Balances(pallet_balances::Call::transfer_allow_death {
+            dest: lookup(4),
+            value: DOLLARS,
+        })
+    };
+
+    let mut d = Vec::new();
+    d.extend(ext(
+        false,
+        1,
+        RuntimeCall::Preimage(pallet_preimage::Call::note_preimage { bytes: encoded }),
+    ));
+    // A relayer before anything is deferred: DeferredDispatchNotFound.
+    d.extend(ext(false, 2, dispatch(h_hash)));
+    let unpause_all = RuntimeCall::Utility(pallet_utility::Call::force_batch {
+        calls: vec![
+            unpause(b"Balances", b"transfer_allow_death"),
+            unpause(b"Balances", b"transfer_allow_death"),
+            unpause(b"Identity", b"set_identity"),
+        ],
+    });
+    let setup = RuntimeCall::Utility(pallet_utility::Call::force_batch {
+        calls: vec![
+            // Not whitelisted yet: both are deferred, the second deferral fails.
+            dispatch(h_hash),
+            with_preimage(&by_value),
+            dispatch(h_hash),
+            dispatch(h_never),
+            wl(W::whitelist_call { call_hash: h_hash }),
+            wl(W::whitelist_call { call_hash: h_value }),
+            wl(W::whitelist_call { call_hash: h_value }),
+            wl(W::remove_whitelisted_call { call_hash: h_never }),
+            pause(b"Balances", b"transfer_allow_death"),
+            pause(b"Balances", b"transfer_allow_death"),
+            pause(b"Balances", b"transfer_keep_alive"),
+            pause(b"Identity", b"set_identity"),
+            pause(b"TxPause", b"pause"),
+            // A second democracy referendum would need another index: schedule
+            // the unpause instead (as Root, a few blocks after enactment).
+            raw_call::<kitchensink_runtime::Scheduler>(
+                4,
+                &(6u32, None::<(u32, u32)>, 0u8, unpause_all),
+            ),
+        ],
+    });
+    enact_as_root(&mut d, 0, &setup);
+    // Relayers dispatch the deferred, whitelisted calls.
+    d.extend(ext(false, 2, dispatch(h_hash)));
+    d.extend(ext(false, 3, with_preimage(&by_value)));
+    // Already dispatched (whitelist and deferral cleaned up).
+    d.extend(ext(false, 2, dispatch(h_hash)));
+    d.extend(ext(false, 3, with_preimage(&by_value)));
+    // Deferred but never whitelisted.
+    d.extend(ext(false, 4, dispatch(h_never)));
+    d.extend(ext(
+        false,
+        4,
+        wl(W::remove_deferred_dispatch { call_hash: h_never }),
+    ));
+    d.extend(ext(
+        false,
+        4,
+        wl(W::remove_deferred_dispatch { call_hash: h_hash }),
+    ));
+    // Paused call is filtered, also when batched.
+    d.extend(ext(false, 1, paused()));
+    d.extend(ext(
+        false,
+        1,
+        RuntimeCall::Utility(pallet_utility::Call::batch {
+            calls: vec![paused()],
+        }),
+    ));
+    advance_blocks(&mut d, 6);
+    d.extend(ext(false, 1, paused()));
+    advance_blocks(&mut d, 1);
     d
 }

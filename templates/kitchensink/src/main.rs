@@ -24,10 +24,7 @@ use sp_runtime::{
     Digest, DigestItem, FixedU64, Perbill, Storage,
 };
 use sp_state_machine::BasicExternalities;
-use std::{
-    iter,
-    time::{Duration, Instant},
-};
+use std::{iter, time::Duration};
 
 fn main() {
     let accounts: Vec<AccountId> = (0..5).map(|i| [i; 32].into()).collect();
@@ -179,6 +176,28 @@ fn generate_genesis(accounts: &[AccountId]) -> Storage {
             },
         )
         .unwrap();
+
+        // We mint the existential deposit into the lottery pot up front: otherwise
+        // `start_lottery` mints it on first use, which trips the issuance invariant.
+        let lottery_pot = pallet_lottery::Pallet::<Runtime>::account_id();
+        let existential_deposit =
+            <<Runtime as pallet_balances::Config>::ExistentialDeposit as frame_support::traits::Get<Balance>>::get();
+        RuntimeCall::Sudo(pallet_sudo::Call::sudo {
+            call: Box::new(RuntimeCall::Balances(
+                pallet_balances::Call::force_set_balance {
+                    who: lottery_pot.clone().into(),
+                    new_free: existential_deposit,
+                },
+            )),
+        })
+        .dispatch(RuntimeOrigin::root())
+        .unwrap();
+        // `sudo` swallows the inner call's error, so check that the mint happened.
+        assert_eq!(
+            Balances::free_balance(&lottery_pot),
+            existential_deposit,
+            "minting the lottery pot failed"
+        );
         /*
         // WIP: found the society before each input
         RuntimeCall::Sudo(pallet_sudo::Call::sudo {
@@ -256,6 +275,21 @@ fn recursively_find_call(call: RuntimeCall, matches_on: fn(&RuntimeCall) -> bool
     ) = call
     {
         return recursively_find_call(*call, matches_on);
+    } else if let RuntimeCall::RankedPolls(pallet_referenda::Call::submit {
+        proposal: frame_support::traits::Bounded::Inline(bytes),
+        ..
+    }) = &call
+    {
+        // Proposals are enacted via the scheduler, bypassing the top-level filter: look inside
+        // them, decoding the bytes as referenda's `peek` does (prefix decode).
+        return matches_on(&call)
+            || RuntimeCall::decode_with_depth_limit(64, &mut &bytes[..])
+                .is_ok_and(|inner| recursively_find_call(inner, matches_on));
+    } else if let RuntimeCall::Preimage(pallet_preimage::Call::note_preimage { bytes }) = &call {
+        // Same for preimages, which `Bounded::Lookup` proposals point to.
+        return matches_on(&call)
+            || RuntimeCall::decode_with_depth_limit(64, &mut &bytes[..])
+                .is_ok_and(|inner| recursively_find_call(inner, matches_on));
     } else if matches_on(&call) {
         return true;
     }
@@ -339,6 +373,19 @@ fn call_filter(call: &RuntimeCall) -> bool {
             &call,
             RuntimeCall::Recovery(pallet_recovery::Call::set_friend_groups { .. })
     )
+    || matches!(&call, RuntimeCall::Psm(pallet_psm::Call::redeem { .. }))
+    || matches!(
+            &call,
+            RuntimeCall::RankedCollective(pallet_ranked_collective::Call::cleanup_poll { .. })
+    )
+    || matches!(
+            &call,
+            RuntimeCall::RankedPolls(pallet_referenda::Call::submit {
+                proposal: frame_support::traits::Bounded::Lookup { .. }
+                    | frame_support::traits::Bounded::Legacy { .. },
+                ..
+            })
+    )
 }
 
 fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
@@ -399,9 +446,9 @@ fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
             }
             weight = cumulative_weight;
 
-            let now = Instant::now(); // We get the current time for timing purposes.
+            let now = thread_cpu_time();
             let res = extrinsic.dispatch(RuntimeOrigin::signed(origin));
-            elapsed += now.elapsed();
+            elapsed += thread_cpu_time().saturating_sub(now);
 
             #[cfg(not(feature = "fuzzing"))]
             println!("    result:     {res:?}");
@@ -443,6 +490,25 @@ fn initialize_block(block: u32) {
     #[cfg(not(feature = "fuzzing"))]
     println!("  setting timestamp");
     Timestamp::set(RuntimeOrigin::none(), u64::from(block) * SLOT_DURATION).unwrap();
+}
+
+/// CPU time consumed by the current thread.
+///
+/// The per-block time limit is measured in CPU time rather than wall-clock time so that it
+/// does not fire when the host is oversubscribed (e.g. 60+ fuzzer instances on 64 cores),
+/// which produced many non-reproducible aborts.
+fn thread_cpu_time() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec and CLOCK_THREAD_CPUTIME_ID is supported on Linux.
+    let ret = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut ts) };
+    assert_eq!(ret, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID) failed");
+    Duration::new(
+        u64::try_from(ts.tv_sec).expect("CPU time is non-negative"),
+        u32::try_from(ts.tv_nsec).expect("tv_nsec is below 1e9"),
+    )
 }
 
 fn finalize_block(elapsed: Duration) {

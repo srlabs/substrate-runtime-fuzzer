@@ -10,6 +10,7 @@ ziggy = { workspace = true }
 kitchensink-runtime = { workspace = true }
 
 codec = { workspace = true }
+libc = { workspace = true }
 scale-info = { workspace = true }
 
 node-primitives = { workspace = true }
@@ -69,6 +70,8 @@ pallet-tips = { workspace = true }
 pallet-nis = { workspace = true }
 pallet-democracy = { workspace = true }
 pallet-identity = { workspace = true }
+pallet-psm = { workspace = true }
+pallet-scheduler = { workspace = true }
 pallet-uniques = { workspace = true }
 
 [features]
