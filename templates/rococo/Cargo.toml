@@ -7,11 +7,17 @@ publish = false
 [dependencies]
 ziggy = { workspace = true }
 
+fuzzing-common = { workspace = true }
+
+# Not used directly: with the `fuzzing` feature, these switch off, at compile time,
+# every log line and every tracing span (one per host function call) in the whole
+# dependency tree.
+log = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
 rococo-runtime = { workspace = true }
 
 codec = { workspace = true }
-
-node-primitives = { workspace = true }
 
 frame-support = { workspace = true }
 frame-system = { workspace = true }
@@ -38,8 +44,8 @@ pallet-proxy = { workspace = true }
 pallet-multisig = { workspace = true }
 
 [features]
-default = ["std", "try-runtime"]
-fuzzing = []
+default = ["std", "try-runtime", "fuzzing"]
+fuzzing = ["dep:log", "dep:tracing"]
 std = [
     "rococo-runtime/std",
 	"sp-runtime/std",

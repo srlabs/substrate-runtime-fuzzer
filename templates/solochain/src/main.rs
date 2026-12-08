@@ -7,6 +7,7 @@ use frame_support::{
     weights::constants::WEIGHT_REF_TIME_PER_SECOND,
 };
 use frame_system::Account;
+use fuzzing_common::FuzzExternalities;
 use pallet_balances::{Holds, TotalIssuance};
 use solochain_template_runtime::{
     AccountId, AllPalletsWithSystem, Balance, Balances, Executive, Runtime, RuntimeCall,
@@ -18,7 +19,6 @@ use sp_runtime::{
     traits::{Dispatchable, Header},
     Digest, DigestItem, Storage,
 };
-use sp_state_machine::BasicExternalities;
 use std::{
     iter,
     time::{Duration, Instant},
@@ -26,10 +26,15 @@ use std::{
 
 fn main() {
     let accounts: Vec<AccountId> = (0..5).map(|i| [i; 32].into()).collect();
-    let genesis = generate_genesis(&accounts);
+    let mut ext = FuzzExternalities::new(&generate_genesis(&accounts));
+
+    // What does not depend on the input is done once, here, instead of for every input.
+    let initial_total_issuance = ext.execute_with(TotalIssuance::<Runtime>::get);
+    ext.execute_with(AllPalletsWithSystem::integrity_test);
+    ext.advance_start(|| initialize_block(1));
 
     ziggy::fuzz!(|data: &[u8]| {
-        process_input(&accounts, &genesis, data);
+        process_input(&accounts, &mut ext, initial_total_issuance, data);
     });
 }
 
@@ -60,7 +65,12 @@ fn generate_genesis(accounts: &[AccountId]) -> Storage {
     .unwrap()
 }
 
-fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
+fn process_input(
+    accounts: &[AccountId],
+    ext: &mut FuzzExternalities,
+    initial_total_issuance: Balance,
+    data: &[u8],
+) {
     // We build the list of extrinsics we will execute
     let mut data = data;
     // Vec<(advance_block, origin, extrinsic)>
@@ -76,10 +86,8 @@ fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
     let mut weight: Weight = 0.into();
     let mut elapsed: Duration = Duration::ZERO;
 
-    BasicExternalities::execute_with_storage(&mut genesis.clone(), || {
-        let initial_total_issuance = TotalIssuance::<Runtime>::get();
-
-        initialize_block(block);
+    ext.execute_with(|| {
+        // Block 1 is already initialized, see `main`.
 
         for (advance_block, origin, extrinsic) in extrinsics {
             if advance_block {
@@ -191,7 +199,5 @@ fn check_invariants(block: u32, initial_total_issuance: Balance) {
     let counted_issuance = counted_free + counted_reserved;
     assert_eq!(total_issuance, counted_issuance);
     assert!(total_issuance <= initial_total_issuance);
-    // We run all developer-defined integrity tests
-    AllPalletsWithSystem::integrity_test();
     AllPalletsWithSystem::try_state(block, TryStateSelect::All).unwrap();
 }

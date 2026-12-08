@@ -1,7 +1,7 @@
 use codec::{Decode, Encode, Error};
 use sp_state_machine::BasicExternalities as Externalities;
 
-fn fuzz_runtime<RuntimeCall>(name: &str, blocklist: &[[u8; 2]], data: &[u8])
+fn fuzz_runtime<RuntimeCall>(_name: &str, blocklist: &[[u8; 2]], data: &[u8])
 where
     RuntimeCall: Decode + Encode + core::fmt::Debug,
 {
@@ -16,21 +16,16 @@ where
     let maybe_extrinsic: Result<RuntimeCall, Error> = Decode::decode(&mut extrinsic_data);
     if let Ok(extrinsic) = maybe_extrinsic {
         #[cfg(not(feature = "fuzzing"))]
-        println!("Fuzzing {name}");
+        println!("Fuzzing {_name}");
         #[cfg(not(feature = "fuzzing"))]
         println!("Found extrinsic: {extrinsic:?}");
 
         let consumed = &buffer[..buffer.len() - extrinsic_data.len()];
         let re_encoding = Encode::encode(&extrinsic);
-        if consumed != re_encoding {
-            #[cfg(not(feature = "fuzzing"))]
-            println!("Original  : 0x{}", hex::encode(consumed));
-            #[cfg(not(feature = "fuzzing"))]
-            println!("Reencoding: 0x{}", hex::encode(re_encoding));
-            panic!("Original encoding does not match re-encoding:");
-        }
-        #[cfg(not(feature = "fuzzing"))]
-        println!("Original encoding matches re-encoding");
+        assert!(
+            consumed == re_encoding,
+            "Original encoding does not match re-encoding"
+        );
     }
 }
 

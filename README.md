@@ -23,6 +23,13 @@ We also recommend using `--no-honggfuzz` if running for a long time with many co
 
 `SKIP_WASM_BUILD=1` will reduce compilation time and the binary's size. We are not fuzzing the wasm runtime.
 
+### Externalities
+
+The harnesses do not run on `BasicExternalities` but on a faster implementation, in [`common/src/lib.rs`](./common/src/lib.rs), that never computes a storage root.
+
+The default `fuzzing` feature also compiles out all logging and tracing.
+To get them back, along with the harness's own output, when replaying an input, build with `--no-default-features --features std,try-runtime`.
+
 ### What is "ziggy"?
 
 [`ziggy`](https://github.com/srlabs/ziggy/) is a fuzzer management tool written by the team at SRLabs.

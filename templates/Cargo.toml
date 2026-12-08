@@ -4,6 +4,21 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# The code shared by all the harnesses of this workspace. It lives outside of the
+# workspace because the `templates` and `runtimes` workspaces both compile it, each
+# against its own version of the Substrate primitives.
+[lib]
+name = "fuzzing_common"
+path = "../common/src/lib.rs"
+
+[dependencies]
+codec = { workspace = true, features = ["std"] }
+sp-core = { workspace = true, features = ["std"] }
+sp-externalities = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+sp-state-machine = { workspace = true, features = ["std"] }
+
 [workspace]
 resolver = "2"
 members = [
@@ -13,6 +28,7 @@ members = [
 ]
 
 [workspace.dependencies]
+fuzzing-common = { package = "substrate-templates-fuzzers", path = "." }
 ziggy = {version = "1.5.2", default-features = false}
 
 rococo-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
@@ -20,6 +36,10 @@ solochain-template-runtime = { git = "https://github.com/paritytech/polkadot-sdk
 kitchensink-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
 
 codec = { version = "3.7.5", features = ["derive", "max-encoded-len"], default-features = false, package = "parity-scale-codec" }
+
+# See the `fuzzing` feature of the harnesses.
+log = { version = "0.4", default-features = false, features = ["max_level_off"] }
+tracing = { version = "0.1", default-features = false, features = ["max_level_off"] }
 scale-info = { default-features = false, version = "2.11.6", features = ["std"] }
 frame-metadata = { default-features = false, version = "23.0.1", features = ["current", "decode", "std"] }
 #cid = {default-features = false,  version = "0.11.2"}
@@ -30,6 +50,7 @@ frame-support = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = 
 frame-system = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
 
 sp-core = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
+sp-externalities = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
 sp-runtime = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
 sp-state-machine = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }
 sp-consensus-aura = { git = "https://github.com/paritytech/polkadot-sdk.git", tag = "polkadot-stable2606", default-features = false }

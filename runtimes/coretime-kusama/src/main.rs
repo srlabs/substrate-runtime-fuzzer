@@ -12,6 +12,7 @@ use frame_support::{
     weights::constants::WEIGHT_REF_TIME_PER_SECOND,
 };
 use frame_system::Account;
+use fuzzing_common::FuzzExternalities;
 use pallet_balances::{Freezes, Holds, TotalIssuance};
 use pallet_broker::{ConfigRecord, ConfigRecordOf, CoreIndex, CoreMask, Timeslice};
 use parachains_common::{AccountId, Balance, SLOT_DURATION};
@@ -31,10 +32,14 @@ use system_parachains_constants::kusama::currency::UNITS;
 
 fn main() {
     let accounts: Vec<AccountId> = (0..5).map(|i| [i; 32].into()).collect();
-    let genesis = generate_genesis(&accounts);
+    let mut ext = FuzzExternalities::new(&generate_genesis(&accounts));
+
+    // What does not depend on the input is done once, here, instead of for every input.
+    let initial_total_issuance = ext.execute_with(TotalIssuance::<Runtime>::get);
+    ext.execute_with(AllPalletsWithSystem::integrity_test);
 
     ziggy::fuzz!(|data: &[u8]| {
-        process_input(&accounts, &genesis, data);
+        process_input(&accounts, &mut ext, initial_total_issuance, data);
     });
 }
 
@@ -133,7 +138,12 @@ fn recursively_find_call(call: RuntimeCall, matches_on: fn(RuntimeCall) -> bool)
     false
 }
 
-fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
+fn process_input(
+    accounts: &[AccountId],
+    ext: &mut FuzzExternalities,
+    initial_total_issuance: Balance,
+    data: &[u8],
+) {
     // We build the list of extrinsics we will execute
     let mut extrinsic_data = data;
     // Vec<(advance_block, origin, extrinsic)>
@@ -157,9 +167,7 @@ fn process_input(accounts: &[AccountId], genesis: &Storage, data: &[u8]) {
     let mut weight: Weight = Weight::zero();
     let mut elapsed: Duration = Duration::ZERO;
 
-    BasicExternalities::execute_with_storage(&mut genesis.clone(), || {
-        let initial_total_issuance = pallet_balances::TotalIssuance::<Runtime>::get();
-
+    ext.execute_with(|| {
         for (advance_block, origin, extrinsic) in extrinsics {
             if advance_block {
                 let prev_header = finalize_block(elapsed);
@@ -221,7 +229,7 @@ fn initialize_block(block: u32, prev_header: Option<&Header>) {
         block,
         H256::default(),
         H256::default(),
-        prev_header.map(Header::hash).unwrap_or_default(),
+        prev_header.map_or_default(Header::hash),
         pre_digest,
     );
 
@@ -383,7 +391,5 @@ fn check_invariants(block: u32, initial_total_issuance: Balance) {
             masks.insert((region_timeslice, region.core), existing_mask);
         }
     }
-    // We run all developer-defined integrity tests
-    AllPalletsWithSystem::integrity_test();
     AllPalletsWithSystem::try_state(block, TryStateSelect::All).unwrap();
 }

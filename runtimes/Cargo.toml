@@ -4,6 +4,21 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# The code shared by all the harnesses of this workspace. It lives outside of the
+# workspace because the `templates` and `runtimes` workspaces both compile it, each
+# against its own version of the Substrate primitives.
+[lib]
+name = "fuzzing_common"
+path = "../common/src/lib.rs"
+
+[dependencies]
+codec = { workspace = true, features = ["std"] }
+sp-core = { workspace = true, features = ["std"] }
+sp-externalities = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+sp-state-machine = { workspace = true, features = ["std"] }
+
 [workspace]
 resolver = "2"
 members = [
@@ -17,6 +32,7 @@ members = [
 ]
 
 [workspace.dependencies]
+fuzzing-common = { package = "substrate-runtimes-fuzzers", path = "." }
 
 ziggy = { version = "1.7.2", default-features = false }
 
@@ -40,6 +56,10 @@ polkadot-runtime-constants = { git = "https://github.com/polkadot-fellows/runtim
 kusama-runtime-constants = { git = "https://github.com/polkadot-fellows/runtimes.git", tag = "v2.3.2", default-features = false }
 
 codec = { version = "3.7.5", features = ["derive", "max-encoded-len"], default-features = false, package = "parity-scale-codec" }
+
+# See the `fuzzing` feature of the harnesses.
+log = { version = "0.4", default-features = false, features = ["max_level_off"] }
+tracing = { version = "0.1", default-features = false, features = ["max_level_off"] }
 hex = "0.4.3"
 scale-info = { default-features = false, version = "2.11.6", features = ["std"] }
 
@@ -56,6 +76,7 @@ sp-state-machine = { version = "0.51.0", default-features = false }
 sp-consensus-aura = { default-features = false, version = "0.48.0" }
 sp-trie = { default-features = false, version = "44.0.0" }
 sp-core = { default-features = false, version = "41.0.0" }
+sp-externalities = { default-features = false, version = "0.32.0" }
 sp-authority-discovery = { default-features = false, version = "42.0.0" }
 sp-consensus-babe = { default-features = false, version = "0.48.0" }
 sp-consensus-beefy = { default-features = false, version = "30.0.0" }
