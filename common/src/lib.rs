@@ -12,7 +12,10 @@
 //! 2. **Undo journal for transactions.** There is a single flat overlay. Opening a
 //!    storage transaction pushes a mark; every write inside it logs the previous
 //!    overlay entry; rollback replays the log backwards; commit is (almost) free.
-//! 3. **No trie.** `storage_root` returns a dummy hash, where `BasicExternalities`
+//! 3. **Hashed point lookups.** Reads and writes of a single key go through hash maps.
+//!    The ordered views that iteration needs are kept on the side: always for the
+//!    base, and only once an execution iterates for the overlay.
+//! 4. **No trie.** `storage_root` returns a dummy hash, where `BasicExternalities`
 //!    builds a trie of the whole state every time a block is finalized.
 
 use codec::{Compact, CompactLen, Decode, Encode};
@@ -26,7 +29,11 @@ use sp_core::{
 use sp_externalities::{
     Error, Extension, ExtensionStore, Extensions, Externalities, MultiRemovalResults,
 };
-use std::{collections::BTreeMap, ops::Bound};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    hash::{BuildHasherDefault, Hasher as StdHasher},
+    ops::Bound,
+};
 
 /// The externalities the harnesses run their inputs in.
 pub struct FuzzExternalities(JournalExt);
@@ -83,18 +90,71 @@ fn after(key: &[u8]) -> (Bound<&[u8]>, Bound<&[u8]>) {
     (Bound::Excluded(key), Bound::Unbounded)
 }
 
+/// A fast, non-cryptographic hasher for storage keys (the algorithm of `rustc-hash`).
+/// Most storage keys are already hashes, and a fuzzer has no use for `SipHash`'s
+/// resistance to collision attacks.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl KeyHasher {
+    const K: u64 = 0xf135_7aea_2e62_a9c5;
+
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0 ^ word).wrapping_mul(Self::K);
+    }
+}
+
+impl StdHasher for KeyHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.add(u64::from_le_bytes(*chunk));
+        }
+        if !rest.is_empty() {
+            let mut word = [0u8; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(word));
+        }
+    }
+
+    #[inline]
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        // The multiplication leaves the entropy in the high bits, and the hash map
+        // takes its bucket index from the low ones.
+        self.0.rotate_left(26)
+    }
+}
+
+type Hashed<V> = HashMap<Key, V, BuildHasherDefault<KeyHasher>>;
+
 /// A key-value space: an immutable base plus an overlay of pending writes.
 /// In the overlay, `Some(v)` is a write and `None` is a deletion.
 struct Space {
+    /// The base, in key order, for iteration.
     base: Map,
-    overlay: BTreeMap<Key, Entry>,
+    /// The base again, for point lookups.
+    index: Hashed<Value>,
+    overlay: Hashed<Entry>,
+    /// The keys of `overlay`, in order. Built by the first iteration of an execution
+    /// and kept up to date from then on, so that executions that never iterate do
+    /// not pay for it.
+    order: Option<BTreeSet<Key>>,
 }
 
 impl Space {
     fn new(base: Map) -> Self {
         Self {
+            index: base.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             base,
-            overlay: BTreeMap::new(),
+            overlay: Hashed::default(),
+            order: None,
         }
     }
 
@@ -103,7 +163,7 @@ impl Space {
     fn get(&self, key: &[u8]) -> Option<&Value> {
         match self.overlay.get(key) {
             Some(v) => v.as_ref(),
-            None => self.base.get(key),
+            None => self.index.get(key),
         }
     }
 
@@ -116,18 +176,30 @@ impl Space {
     /// Write into the overlay, returning the previous overlay entry.
     #[inline]
     fn put(&mut self, key: Key, value: Option<Value>) -> Option<Entry> {
+        if let Some(order) = &mut self.order {
+            if !self.overlay.contains_key(&key) {
+                order.insert(key.clone());
+            }
+        }
         self.overlay.insert(key, value)
     }
 
     /// Drop the overlay entry for `key`, making the base visible again.
     fn unput(&mut self, key: &[u8]) {
         self.overlay.remove(key);
+        if let Some(order) = &mut self.order {
+            order.remove(key);
+        }
     }
 
     /// The smallest visible key strictly greater than `key`.
-    fn next_key(&self, key: &[u8]) -> Option<Key> {
+    fn next_key(&mut self, key: &[u8]) -> Option<Key> {
+        let overlay = &self.overlay;
+        let order = self
+            .order
+            .get_or_insert_with(|| overlay.keys().cloned().collect());
         let mut base = self.base.range::<[u8], _>(after(key)).map(|(k, _)| k);
-        let mut over = self.overlay.range::<[u8], _>(after(key));
+        let mut over = order.range::<[u8], _>(after(key)).map(|k| (k, &overlay[k]));
         let (mut b, mut o) = (base.next(), over.next());
         loop {
             match (b, o) {
@@ -152,12 +224,12 @@ impl Space {
     /// Forget all writes.
     fn reset(&mut self) {
         self.overlay.clear();
+        self.order = None;
     }
 
     /// Replace the base with the currently visible state.
     fn rebase(&mut self) {
-        self.base = self.materialize();
-        self.overlay.clear();
+        *self = Self::new(self.materialize());
     }
 
     /// The currently visible state.
