@@ -19,8 +19,6 @@ rococo-runtime = { workspace = true }
 
 codec = { workspace = true }
 
-node-primitives = { workspace = true }
-
 frame-support = { workspace = true }
 frame-system = { workspace = true }
 frame-metadata = { workspace = true }
