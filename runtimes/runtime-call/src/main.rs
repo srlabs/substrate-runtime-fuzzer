@@ -22,7 +22,10 @@ where
 
         let consumed = &buffer[..buffer.len() - extrinsic_data.len()];
         let re_encoding = Encode::encode(&extrinsic);
-        assert!(consumed == re_encoding, "Original encoding does not match re-encoding");
+        assert!(
+            consumed == re_encoding,
+            "Original encoding does not match re-encoding"
+        );
     }
 }
 
