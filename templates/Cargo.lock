@@ -13884,7 +13884,6 @@ dependencies = [
  "frame-support",
  "frame-system",
  "log",
- "node-primitives",
  "pallet-balances",
  "pallet-grandpa",
  "pallet-multisig",
@@ -17831,6 +17830,8 @@ dependencies = [
 name = "substrate-templates-fuzzers"
 version = "0.1.0"
 dependencies = [
+ "frame-metadata",
+ "frame-support",
  "parity-scale-codec",
  "sp-core",
  "sp-externalities",

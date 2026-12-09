@@ -6955,7 +6955,6 @@ dependencies = [
  "pallet-multisig",
  "pallet-proxy",
  "pallet-referenda",
- "pallet-society",
  "pallet-staking",
  "pallet-staking-async-ah-client",
  "pallet-timestamp",
@@ -10049,6 +10048,8 @@ dependencies = [
 name = "substrate-runtimes-fuzzers"
 version = "0.1.0"
 dependencies = [
+ "frame-metadata",
+ "frame-support",
  "parity-scale-codec",
  "sp-core",
  "sp-externalities",

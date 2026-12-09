@@ -18,6 +18,10 @@
 //! 4. **No trie.** `storage_root` returns a dummy hash, where `BasicExternalities`
 //!    builds a trie of the whole state every time a block is finalized.
 
+mod weight_check;
+
+pub use weight_check::WeightCheck;
+
 use codec::{Compact, CompactLen, Decode, Encode};
 use core::any::{Any, TypeId};
 use sp_core::{
@@ -30,7 +34,7 @@ use sp_externalities::{
     Error, Extension, ExtensionStore, Extensions, Externalities, MultiRemovalResults,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{BuildHasherDefault, Hasher as StdHasher},
     ops::Bound,
 };
@@ -48,6 +52,8 @@ impl FuzzExternalities {
     /// Run `f` on the start state. What it writes is gone at the next call.
     pub fn execute_with<R>(&mut self, f: impl FnOnce() -> R) -> R {
         self.0.reset();
+        // A panic in the previous execution may have left the meter running.
+        self.0.meter.on = false;
         self.0.execute_with(f)
     }
 
@@ -59,6 +65,77 @@ impl FuzzExternalities {
         self.execute_with(f);
         self.0.rebase();
     }
+}
+
+/// The storage accesses of a piece of runtime code, as [`metered`] measured them.
+///
+/// The counts follow the rules of the benchmarks that weights come from, erring on
+/// the low side, so that they are a lower bound of what a weight has to pay for:
+///
+/// - a key counts once, however many times it is accessed;
+/// - a read counts only if it has to go to the database: reading back a key that the
+///   measured code wrote before is free;
+/// - a write counts only if it is still there at the end: what a storage transaction
+///   rolls back is free;
+/// - looking for the next key is free, and so is everything about whitelisted keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StorageUsage {
+    /// The number of keys read from the database.
+    pub reads: u64,
+    /// The number of keys written to or deleted from the database.
+    pub writes: u64,
+    /// The total size of the values read from the database, all of which a proof of
+    /// the execution has to contain.
+    pub read_bytes: u64,
+    /// With [`Metering::trace`], the accesses behind the counts, in order.
+    pub trace: Vec<Access>,
+}
+
+/// One entry of [`StorageUsage::trace`], with the key it is about. The key of a child
+/// storage comes after the length (4 bytes) and the storage key of that child storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// A read that counts.
+    Read(Vec<u8>),
+    /// A write. It counts once per key, unless undone.
+    Write(Vec<u8>),
+    /// A rollback undid a write.
+    Undo(Vec<u8>),
+}
+
+/// What [`metered`] is to leave out, and whether it is to keep a trace.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Metering<'a> {
+    /// Keys of the top-level storage whose accesses do not count.
+    pub ignored_keys: &'a [Vec<u8>],
+    /// The same, for all the keys starting with one of these.
+    pub ignored_prefixes: &'a [Vec<u8>],
+    /// Fill [`StorageUsage::trace`]. This is slow, and meant for looking into a finding.
+    pub trace: bool,
+}
+
+/// Run `f` and measure its storage accesses.
+///
+/// This is to be called from inside [`FuzzExternalities::execute_with`], and it does
+/// not nest.
+///
+/// # Panics
+///
+/// If it is called outside of [`FuzzExternalities::execute_with`], or from inside `f`.
+pub fn metered<R>(metering: Metering, f: impl FnOnce() -> R) -> (R, StorageUsage) {
+    fn meter<R>(f: impl FnOnce(&mut Meter) -> R) -> R {
+        sp_externalities::with_externalities(|ext| {
+            let meter = ext
+                .extension_by_type_id(TypeId::of::<Meter>())
+                .and_then(|meter| meter.downcast_mut::<Meter>())
+                .expect("the externalities are not those of `FuzzExternalities`");
+            f(meter)
+        })
+        .expect("`metered` is called outside of `FuzzExternalities::execute_with`")
+    }
+    meter(|meter| meter.start(metering));
+    let result = f();
+    (result, meter(Meter::stop))
 }
 
 // The fuzzers catch the panics of the harness closure, which holds a `FuzzExternalities`.
@@ -133,6 +210,114 @@ impl StdHasher for KeyHasher {
 }
 
 type Hashed<V> = HashMap<Key, V, BuildHasherDefault<KeyHasher>>;
+
+/// Counts the storage accesses for [`metered`]. Keys are tracked by their hash: a
+/// collision can only make the counts lower, and they are a lower bound already.
+#[derive(Default)]
+struct Meter {
+    on: bool,
+    ignored: HashSet<u64, BuildHasherDefault<KeyHasher>>,
+    ignored_prefixes: Vec<Key>,
+    trace: Option<Vec<Access>>,
+    /// The keys read from the database.
+    read: HashSet<u64, BuildHasherDefault<KeyHasher>>,
+    /// The keys written, with how many of their writes no rollback has undone yet.
+    written: HashMap<u64, u32, BuildHasherDefault<KeyHasher>>,
+    read_bytes: u64,
+}
+
+impl Meter {
+    fn id(child: bool, key: &[u8]) -> u64 {
+        let mut hasher = KeyHasher::default();
+        hasher.write(key);
+        hasher.write_usize(usize::from(child));
+        hasher.finish()
+    }
+
+    fn start(&mut self, metering: Metering) {
+        assert!(!self.on, "`metered` does not nest");
+        self.on = true;
+        self.ignored.clear();
+        self.ignored
+            .extend(metering.ignored_keys.iter().map(|key| Self::id(false, key)));
+        self.ignored_prefixes.clear();
+        self.ignored_prefixes
+            .extend_from_slice(metering.ignored_prefixes);
+        self.trace = metering.trace.then(Vec::new);
+        self.read.clear();
+        self.written.clear();
+        self.read_bytes = 0;
+    }
+
+    fn stop(&mut self) -> StorageUsage {
+        self.on = false;
+        StorageUsage {
+            reads: self.read.len() as u64,
+            writes: self.written.len() as u64,
+            read_bytes: self.read_bytes,
+            trace: self.trace.take().unwrap_or_default(),
+        }
+    }
+
+    /// The identifier of `key`, unless its accesses do not count.
+    #[inline]
+    fn counted(&self, child: bool, key: &[u8]) -> Option<u64> {
+        let id = Self::id(child, key);
+        let ignored = self.ignored.contains(&id)
+            || (!child && self.ignored_prefixes.iter().any(|p| key.starts_with(p)));
+        (!ignored).then_some(id)
+    }
+
+    /// A read of `key`, that found a value of `len` bytes (0 if the value itself is
+    /// not needed).
+    #[inline]
+    fn on_read(&mut self, child: bool, key: &[u8], len: usize) {
+        if !self.on {
+            return;
+        }
+        let Some(id) = self.counted(child, key) else {
+            return;
+        };
+        if !self.written.contains_key(&id) && self.read.insert(id) {
+            self.read_bytes += len as u64;
+            if let Some(trace) = &mut self.trace {
+                trace.push(Access::Read(key.to_vec()));
+            }
+        }
+    }
+
+    #[inline]
+    fn on_write(&mut self, child: bool, key: &[u8]) {
+        if !self.on {
+            return;
+        }
+        let Some(id) = self.counted(child, key) else {
+            return;
+        };
+        *self.written.entry(id).or_default() += 1;
+        if let Some(trace) = &mut self.trace {
+            trace.push(Access::Write(key.to_vec()));
+        }
+    }
+
+    /// A rollback undid one write of `key`.
+    fn on_undo(&mut self, child: bool, key: &[u8]) {
+        if !self.on {
+            return;
+        }
+        // The write is not there if it predates the measurement.
+        let id = Self::id(child, key);
+        if let Some(count) = self.written.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                self.written.remove(&id);
+            }
+            if let Some(trace) = &mut self.trace {
+                trace.push(Access::Undo(key.to_vec()));
+            }
+        }
+    }
+}
 
 /// A key-value space: an immutable base plus an overlay of pending writes.
 /// In the overlay, `Some(v)` is a write and `None` is a deletion.
@@ -274,6 +459,7 @@ struct JournalExt {
     /// Journal length at the start of each open transaction.
     marks: Vec<usize>,
     extensions: Extensions,
+    meter: Meter,
 }
 
 /// Length-prefix the storage key so that no child's keys are a prefix of another's,
@@ -312,6 +498,7 @@ impl JournalExt {
             journal: Vec::new(),
             marks: Vec::new(),
             extensions: Extensions::default(),
+            meter: Meter::default(),
         }
     }
 
@@ -368,6 +555,7 @@ impl JournalExt {
 
     #[inline]
     fn write(&mut self, child: bool, key: Key, value: Option<Value>) {
+        self.meter.on_write(child, &key);
         if self.marks.is_empty() {
             self.space(child).put(key, value);
         } else {
@@ -397,6 +585,20 @@ impl JournalExt {
         count
     }
 
+    /// The currently visible value, as a metered read. `sized` tells whether the caller
+    /// gets to see the value, as opposed to its hash or its existence.
+    #[inline]
+    fn read(&mut self, child: bool, key: &[u8], sized: bool) -> Option<&Value> {
+        let value = if child {
+            self.children.get(key)
+        } else {
+            self.top.get(key)
+        };
+        let len = if sized { value.map_or(0, Vec::len) } else { 0 };
+        self.meter.on_read(child, key, len);
+        value
+    }
+
     fn note_child(&mut self, child_info: &ChildInfo) {
         if !self.child_infos.contains_key(child_info.storage_key()) {
             self.child_infos
@@ -409,29 +611,26 @@ impl Externalities for JournalExt {
     fn set_offchain_storage(&mut self, _key: &[u8], _value: Option<&[u8]>) {}
 
     fn storage(&mut self, key: &[u8]) -> Option<Value> {
-        self.top.get(key).cloned()
+        self.read(false, key, true).cloned()
     }
 
     fn storage_hash(&mut self, key: &[u8]) -> Option<Vec<u8>> {
-        self.top
-            .get(key)
+        self.read(false, key, false)
             .map(|v| Blake2Hasher::hash(v).as_ref().to_vec())
     }
 
     fn child_storage(&mut self, child_info: &ChildInfo, key: &[u8]) -> Option<Value> {
-        self.children
-            .get(&child_key(child_info.storage_key(), key))
+        self.read(true, &child_key(child_info.storage_key(), key), true)
             .cloned()
     }
 
     fn child_storage_hash(&mut self, child_info: &ChildInfo, key: &[u8]) -> Option<Vec<u8>> {
-        self.children
-            .get(&child_key(child_info.storage_key(), key))
+        self.read(true, &child_key(child_info.storage_key(), key), false)
             .map(|v| Blake2Hasher::hash(v).as_ref().to_vec())
     }
 
     fn exists_storage(&mut self, key: &[u8]) -> bool {
-        self.top.get(key).is_some()
+        self.read(false, key, false).is_some()
     }
 
     fn next_storage_key(&mut self, key: &[u8]) -> Option<Key> {
@@ -521,6 +720,7 @@ impl Externalities for JournalExt {
                     prefix[..prefix_len].copy_from_slice(&value[..prefix_len]);
                     Compact(len + 1).using_encoded(|e| value[..prefix_len].copy_from_slice(e));
                     value.extend_from_slice(&element);
+                    self.meter.on_write(false, &key);
                     if !self.marks.is_empty() {
                         self.journal.push(Undo::Truncate {
                             key,
@@ -533,7 +733,8 @@ impl Externalities for JournalExt {
                 }
             }
         }
-        let mut value = self.top.get(&key).cloned().unwrap_or_default();
+        // Appending to a value takes reading it first.
+        let mut value = self.read(false, &key, true).cloned().unwrap_or_default();
         append_to_storage_vec(&mut value, &element);
         self.write(false, key, Some(value));
     }
@@ -546,12 +747,15 @@ impl Externalities for JournalExt {
         let mark = self.marks.pop().ok_or(())?;
         while self.journal.len() > mark {
             match self.journal.pop().expect("length checked above") {
-                Undo::Put { child, key, prev } => match prev {
-                    Some(prev) => {
-                        self.space(child).put(key, prev);
+                Undo::Put { child, key, prev } => {
+                    self.meter.on_undo(child, &key);
+                    match prev {
+                        Some(prev) => {
+                            self.space(child).put(key, prev);
+                        }
+                        None => self.space(child).unput(&key),
                     }
-                    None => self.space(child).unput(&key),
-                },
+                }
                 Undo::Truncate {
                     key,
                     len,
@@ -562,6 +766,7 @@ impl Externalities for JournalExt {
                         unreachable!("an appended value stays in the overlay until undone")
                     };
                     value.truncate(len);
+                    self.meter.on_undo(false, &key);
                     value[..prefix_len].copy_from_slice(&prefix[..prefix_len]);
                 }
             }
@@ -606,6 +811,11 @@ impl Externalities for JournalExt {
 
 impl ExtensionStore for JournalExt {
     fn extension_by_type_id(&mut self, type_id: TypeId) -> Option<&mut dyn Any> {
+        // Not an extension, but this is the one way from the runtime side of the
+        // externalities to the concrete type behind them. See `metered`.
+        if type_id == TypeId::of::<Meter>() {
+            return Some(&mut self.meter);
+        }
         self.extensions.get_mut(type_id)
     }
 
@@ -778,5 +988,80 @@ mod tests {
     #[test]
     fn matches_basic_externalities() {
         (0..300).for_each(differential);
+    }
+
+    #[test]
+    fn meters_storage_accesses() {
+        use sp_externalities::with_externalities as with;
+
+        let mut genesis = Storage::default();
+        genesis.top.insert(b"a".to_vec(), vec![0; 10]);
+        genesis.top.insert(b"b".to_vec(), vec![0; 20]);
+        genesis.top.insert(b"p1".to_vec(), vec![0; 30]);
+        genesis.top.insert(b"p2".to_vec(), vec![0; 30]);
+        genesis.top.insert(b"w".to_vec(), vec![0; 40]);
+        let mut ext = FuzzExternalities::new(&genesis);
+
+        let usage = ext.execute_with(|| {
+            // Not measured.
+            with(|ext| ext.storage(b"a")).unwrap();
+            let metering = Metering {
+                ignored_keys: &[b"w".to_vec()],
+                ignored_prefixes: &[b"x".to_vec()],
+                trace: true,
+            };
+            metered(metering, || {
+                with(|ext| {
+                    // Two reads of the same key, a read of a missing key, and
+                    // a read of a whitelisted one.
+                    ext.storage(b"a");
+                    ext.storage(b"a");
+                    ext.storage(b"missing");
+                    ext.storage(b"w");
+                    ext.storage(b"xyz");
+                    ext.place_storage(b"xyz".to_vec(), Some(vec![1]));
+                    ext.place_storage(b"w".to_vec(), None);
+                    // Iteration is free, the removal of two keys is not.
+                    ext.next_storage_key(b"a");
+                    let _ = ext.clear_prefix(b"p", None, None);
+                    // A write, and a read of what was written.
+                    ext.place_storage(b"c".to_vec(), Some(vec![1]));
+                    ext.storage(b"c");
+                    // A write that is rolled back, and a read of what it wrote to.
+                    ext.storage_start_transaction();
+                    ext.place_storage(b"b".to_vec(), Some(vec![1]));
+                    ext.place_storage(b"c".to_vec(), Some(vec![2]));
+                    ext.storage_rollback_transaction().unwrap();
+                    ext.storage(b"b");
+                    // A write that is committed, inside a transaction that is too.
+                    ext.storage_start_transaction();
+                    ext.storage_start_transaction();
+                    ext.place_storage(b"d".to_vec(), Some(vec![1]));
+                    ext.storage_commit_transaction().unwrap();
+                    ext.storage_commit_transaction().unwrap();
+                })
+                .unwrap();
+            })
+            .1
+        });
+        // Reads: a, missing, b. Writes: p1, p2, c, d. Bytes: a, b.
+        assert_eq!((usage.reads, usage.writes, usage.read_bytes), (3, 4, 30));
+        let key = |k: &[u8]| k.to_vec();
+        assert_eq!(
+            usage.trace,
+            [
+                Access::Read(key(b"a")),
+                Access::Read(key(b"missing")),
+                Access::Write(key(b"p1")),
+                Access::Write(key(b"p2")),
+                Access::Write(key(b"c")),
+                Access::Write(key(b"b")),
+                Access::Write(key(b"c")),
+                Access::Undo(key(b"c")),
+                Access::Undo(key(b"b")),
+                Access::Read(key(b"b")),
+                Access::Write(key(b"d")),
+            ]
+        );
     }
 }

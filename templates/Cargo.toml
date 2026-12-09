@@ -15,6 +15,8 @@ path = "../common/src/lib.rs"
 codec = { workspace = true, features = ["std"] }
 sp-core = { workspace = true, features = ["std"] }
 sp-externalities = { workspace = true, features = ["std"] }
+frame-support = { workspace = true, features = ["std"] }
+frame-metadata = { workspace = true }
 
 [dev-dependencies]
 sp-state-machine = { workspace = true, features = ["std"] }

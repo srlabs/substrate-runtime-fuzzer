@@ -3,15 +3,15 @@ use codec::{DecodeLimit, Encode};
 use frame_support::{
     dispatch::GetDispatchInfo,
     pallet_prelude::Weight,
-    traits::{IntegrityTest, OriginTrait, TryState, TryStateSelect},
+    traits::{GetCallMetadata, IntegrityTest, OriginTrait, TryState, TryStateSelect},
     weights::constants::WEIGHT_REF_TIME_PER_SECOND,
 };
 use frame_system::Account;
-use fuzzing_common::FuzzExternalities;
+use fuzzing_common::{FuzzExternalities, WeightCheck};
 use kitchensink_runtime::{
     constants::{currency::DOLLARS, time::SLOT_DURATION},
     AccountId, AllPalletsWithSystem, Balances, Broker, Executive, Runtime, RuntimeCall,
-    RuntimeOrigin, Timestamp,
+    RuntimeOrigin, Timestamp, Treasury,
 };
 use node_primitives::Balance;
 use pallet_balances::{Holds, TotalIssuance};
@@ -39,9 +39,38 @@ fn main() {
     ext.execute_with(AllPalletsWithSystem::integrity_test);
     ext.advance_start(|| initialize_block(1));
 
-    ziggy::fuzz!(|data: &[u8]| {
-        process_input(&accounts, &mut ext, initial_total_issuance, data);
+    // The metadata holds the value of every parameter, and some of them are in storage.
+    let mut weight_check = ext.execute_with(|| {
+        WeightCheck::new::<AllPalletsWithSystem>(
+            <Runtime as frame_system::Config>::DbWeight::get(),
+            &Runtime::metadata(),
+        )
+        // The benchmarks of the runtime whitelist the account of the treasury.
+        .ignore_key(Account::<Runtime>::hashed_key_for(Treasury::account_id()))
+        // `BaseCallFilter` reads these.
+        .ignore_storage("SafeMode", "EnteredUntil")
+        .ignore_storage("TxPause", "PausedCalls")
     });
+
+    ziggy::fuzz!(|data: &[u8]| {
+        process_input(
+            &accounts,
+            &mut ext,
+            initial_total_issuance,
+            &mut weight_check,
+            data,
+        );
+    });
+}
+
+/// Calls whose weight is known not to cover their storage accesses.
+fn underweight_is_known(call: &RuntimeCall) -> bool {
+    let metadata = call.get_call_metadata();
+    matches!(
+        (metadata.pallet_name, metadata.function_name),
+        // Each tip is a transfer, and the weight has no storage access at all.
+        ("Nfts", "pay_tips")
+    )
 }
 #[allow(clippy::too_many_lines)]
 fn generate_genesis(accounts: &[AccountId]) -> Storage {
@@ -346,6 +375,7 @@ fn process_input(
     accounts: &[AccountId],
     ext: &mut FuzzExternalities,
     initial_total_issuance: Balance,
+    weight_check: &mut WeightCheck,
     data: &[u8],
 ) {
     // We build the list of extrinsics we will execute
@@ -403,12 +433,21 @@ fn process_input(
             }
             weight = cumulative_weight;
 
+            let origin_account = Account::<Runtime>::hashed_key_for(&origin);
+            let call = extrinsic.clone();
+
             let now = Instant::now(); // We get the current time for timing purposes.
-            let res = extrinsic.dispatch(RuntimeOrigin::signed(origin));
+            let (res, usage) = weight_check.metered(origin_account, || {
+                extrinsic.dispatch(RuntimeOrigin::signed(origin))
+            });
             elapsed += now.elapsed();
 
             #[cfg(not(feature = "fuzzing"))]
             println!("    result:     {res:?}");
+
+            weight_check.check(&call, pre_weight, &res, &usage, || {
+                recursively_find_call(call.clone(), underweight_is_known)
+            });
 
             let actual_weight = res.unwrap_or_else(|e| e.post_info).actual_weight;
             let post_weight = actual_weight.unwrap_or_default();
